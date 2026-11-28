@@ -218,8 +218,102 @@ export function HiddenTransactionsView({
           </div>
         </div>
 
-        {/* Hidden Items Table */}
-        <div className="k-table-wrap">
+        {/* Mobile Native Card List (<= 680px) */}
+        <div className="mobile-tx-list">
+          {loading ? (
+            <div className="specimen-pending-slot">Scanning hidden KopPad hold...</div>
+          ) : visibleItems.length === 0 ? (
+            <div className="specimen-pending-slot">
+              {items.length === 0
+                ? 'No hidden transactions yet!'
+                : 'No hidden transactions match your current filter.'}
+            </div>
+          ) : (
+            visibleItems.map((tx) => {
+              const cat = PIKMIN_CATEGORIES[tx.category];
+              const badge = formatReasonBadge(tx.exclude_reason);
+              const isBusy = busyId === tx.id;
+
+              return (
+                <div key={tx.id} className="mobile-tx-card">
+                  <div className="mobile-tx-top">
+                    <div className="mobile-tx-title-group">
+                      <PikminSproutIcon category={tx.category} size={24} />
+                      <div style={{ minWidth: 0 }}>
+                        <div className="mobile-tx-merchant">{tx.merchant}</div>
+                        <div className="mobile-tx-sub">
+                          <button
+                            type="button"
+                            className="mini-action-btn"
+                            onClick={() => onSelectDate(tx.date)}
+                            style={{ fontFamily: 'var(--font-mono)', padding: '1px 6px' }}
+                          >
+                            {tx.date} ↗
+                          </button>{' '}
+                          <span style={{ color: cat.color, fontWeight: 700 }}>{cat.label}</span>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="mobile-tx-price">{formatMoney(tx.amount)}</div>
+                  </div>
+
+                  <div className="mobile-tx-bottom">
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                      <span
+                        style={{
+                          display: 'inline-block',
+                          padding: '3px 9px',
+                          borderRadius: 999,
+                          fontSize: '0.72rem',
+                          fontWeight: 700,
+                          color: badge.color,
+                          background: badge.bg,
+                        }}
+                      >
+                        {badge.label}
+                      </span>
+                      <span className={`card-chip ${tx.card_type}`}>
+                        {tx.card_type} · {tx.account_label}
+                      </span>
+                    </div>
+
+                    <div className="mobile-tx-actions">
+                      <button
+                        type="button"
+                        className="k-btn k-btn-cyan"
+                        disabled={isBusy}
+                        style={{ padding: '5px 11px', fontSize: '0.76rem' }}
+                        onClick={() => handleRestore(tx)}
+                      >
+                        Restore
+                      </button>
+                      <button
+                        type="button"
+                        className="mini-action-btn"
+                        disabled={isBusy}
+                        onClick={() => onEditTx(tx)}
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        className="mini-action-btn"
+                        disabled={isBusy}
+                        style={{ color: '#fca5a5' }}
+                        onClick={() => handleDelete(tx)}
+                      >
+                        Del
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Hidden Items Desktop Table */}
+        <div className="k-table-wrap desktop-only-table">
           <table className="k-table">
             <thead>
               <tr>

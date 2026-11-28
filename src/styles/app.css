@@ -1376,7 +1376,18 @@ body {
   }
 }
 
-/* Responsive Breakpoints */
+/* Mobile Bottom Dock & Mobile Card Lists (hidden on desktop) */
+.koppad-mobile-dock {
+  display: none;
+}
+
+.mobile-tx-list {
+  display: none;
+}
+
+/* ======================================================
+   MOBILE & PWA TOUCH RESPONSIVE DESIGN
+   ====================================================== */
 @media (max-width: 980px) {
   .day-end-grid,
   .day-end-secondary-grid,
@@ -1389,25 +1400,454 @@ body {
   }
 }
 
-@media (max-width: 640px) {
+@media (max-width: 680px) {
+  /* Safe-area padding for notched iOS/Android standalone PWA + room for bottom dock */
   .koppad-shell {
-    padding: 12px 12px 44px;
+    padding: calc(10px + env(safe-area-inset-top, 0px)) 12px calc(92px + env(safe-area-inset-bottom, 0px));
+    gap: 12px;
   }
 
+  /* Compact top bar: hide wide desktop tab pills (moved to thumb-friendly bottom dock) */
   .koppad-topbar {
-    padding: 12px;
+    padding: 10px 12px;
+    border-radius: 18px;
+    gap: 8px;
   }
 
+  .koppad-nav {
+    display: none;
+  }
+
+  .koppad-brand {
+    gap: 9px;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .koppad-brand-badge {
+    width: 38px;
+    height: 38px;
+    border-radius: 12px;
+  }
+
+  .koppad-title-group {
+    min-width: 0;
+  }
+
+  .koppad-title-group h1 {
+    font-size: 1.06rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .koppad-subtitle {
+    font-size: 0.7rem;
+    gap: 4px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .koppad-actions {
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  #btn-topbar-sync {
+    padding: 7px 11px;
+    font-size: 0.76rem;
+  }
+
+  .k-btn-icon {
+    width: 36px;
+    height: 36px;
+  }
+
+  /* Fixed Bottom KopPad Tab Dock */
+  .koppad-mobile-dock {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px;
+    position: fixed;
+    left: 10px;
+    right: 10px;
+    bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+    z-index: 50;
+    padding: 6px;
+    background: rgba(7, 24, 35, 0.92);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    border: 1px solid var(--border-glass-strong);
+    border-radius: 20px;
+    box-shadow: 0 12px 34px rgba(0, 0, 0, 0.55), var(--bevel-top);
+  }
+
+  .mobile-dock-btn {
+    border: none;
+    background: transparent;
+    color: var(--text-secondary);
+    border-radius: 14px;
+    padding: 7px 4px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    cursor: pointer;
+    font-family: var(--font-display);
+    -webkit-tap-highlight-color: transparent;
+    transition: background 150ms ease, color 150ms ease, transform 120ms var(--ease-spring);
+  }
+
+  .mobile-dock-btn:active {
+    transform: scale(0.95);
+  }
+
+  .mobile-dock-btn.active {
+    background: linear-gradient(180deg, rgba(83, 216, 226, 0.26), rgba(36, 146, 162, 0.28));
+    color: var(--text-primary);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  }
+
+  .mobile-dock-icon {
+    font-size: 1.08rem;
+    line-height: 1.1;
+  }
+
+  .mobile-dock-label {
+    font-size: 0.68rem;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+  }
+
+  .mobile-dock-btn.active .mobile-dock-label {
+    color: var(--koppad-cyan);
+  }
+
+  .mobile-dock-badge {
+    position: absolute;
+    top: -5px;
+    right: -12px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: var(--sunset-amber);
+    color: #1c1002;
+    font-family: var(--font-mono);
+    font-size: 0.62rem;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  /* Day Navigator Strip: stacked cleanly on narrow screens so 5-6 day pills fit comfortably */
+  .day-navigator {
+    flex-wrap: wrap;
+    padding: 9px 11px;
+    gap: 8px;
+    border-radius: 18px;
+  }
+
+  .month-switcher {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .month-label {
+    font-size: 0.9rem;
+    min-width: 0;
+  }
+
+  .day-strip-scroll {
+    width: 100%;
+    gap: 6px;
+    padding: 2px 0 4px;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+
+  .day-strip-scroll::-webkit-scrollbar {
+    display: none;
+  }
+
+  .day-pill {
+    min-width: 48px;
+    padding: 6px 7px;
+  }
+
+  /* Panels */
+  .k-panel {
+    padding: 14px;
+    border-radius: 18px;
+  }
+
+  .k-panel-title {
+    font-size: 1rem;
+  }
+
+  .k-panel-meta {
+    font-size: 0.75rem;
+  }
+
+  /* Day-End Results Hero: full-width odometer & clean 2-col button grid */
   .day-end-hero {
-    padding: 16px;
+    padding: 15px;
+    border-radius: 18px;
+    gap: 14px;
   }
 
+  .day-end-kicker {
+    font-size: 0.72rem;
+    letter-spacing: 0.08em;
+  }
+
+  .day-end-heading {
+    font-size: 1.48rem;
+  }
+
+  .day-end-date-sub {
+    font-size: 0.78rem;
+    line-height: 1.4;
+  }
+
+  .day-end-total-cluster {
+    width: 100%;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .odometer-box {
+    text-align: left;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 11px 14px;
+  }
+
+  .odometer-value {
+    font-size: 1.55rem;
+  }
+
+  .playback-controls {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+
+  .playback-controls .k-btn {
+    width: 100%;
+    padding: 10px 10px;
+    font-size: 0.8rem;
+  }
+
+  .sunset-intro-banner {
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 13px 14px;
+    gap: 10px;
+  }
+
+  /* Purchase Specimen Cards on Mobile */
+  .specimen-card {
+    grid-template-columns: 40px minmax(0, 1fr) auto;
+    gap: 10px;
+    padding: 11px 12px;
+  }
+
+  .specimen-icon-well {
+    width: 40px;
+    height: 40px;
+    border-radius: 12px;
+  }
+
+  .specimen-merchant {
+    font-size: 0.93rem;
+    white-space: normal;
+    line-height: 1.22;
+  }
+
+  .specimen-alias {
+    font-size: 0.68rem;
+    padding: 1px 7px;
+  }
+
+  .specimen-meta {
+    font-size: 0.72rem;
+    gap: 5px;
+  }
+
+  .specimen-price {
+    font-size: 0.98rem;
+  }
+
+  .specimen-mini-actions {
+    opacity: 1;
+    gap: 5px;
+  }
+
+  .mini-action-btn {
+    padding: 5px 9px;
+    font-size: 0.72rem;
+  }
+
+  .excluded-toggle-bar,
+  .excluded-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+  }
+
+  /* Juice Reserve Bottles */
+  .juice-bottles-shelf {
+    gap: 6px;
+    padding: 12px 8px;
+  }
+
+  .juice-bottle-svg {
+    width: 34px;
+    height: 60px;
+  }
+
+  .ration-tile {
+    padding: 10px 12px;
+  }
+
+  .ration-tile-val {
+    font-size: 1.12rem;
+  }
+
+  /* Pikmin Squad Breakdown Bars */
   .squad-row {
-    grid-template-columns: 28px 110px minmax(0, 1fr) 68px;
+    grid-template-columns: 26px minmax(0, 1fr) 68px;
+    gap: 8px;
+  }
+
+  .squad-track {
+    grid-column: 2 / 4;
+    height: 8px;
+    margin-top: -2px;
+  }
+
+  /* Mobile Native Transaction Cards replace wide horizontal tables */
+  .desktop-only-table {
+    display: none;
+  }
+
+  .mobile-tx-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .mobile-tx-card {
+    padding: 12px;
+    border-radius: 14px;
+    background: rgba(12, 36, 50, 0.72);
+    border: 1px solid rgba(164, 228, 236, 0.14);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .mobile-tx-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .mobile-tx-title-group {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .mobile-tx-merchant {
+    font-family: var(--font-display);
+    font-size: 0.95rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    word-break: break-word;
+  }
+
+  .mobile-tx-sub {
+    font-size: 0.74rem;
+    color: var(--text-secondary);
+    margin-top: 2px;
+  }
+
+  .mobile-tx-price {
+    font-family: var(--font-mono);
+    font-size: 0.98rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    flex-shrink: 0;
+  }
+
+  .mobile-tx-bottom {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding-top: 8px;
+    border-top: 1px solid rgba(164, 228, 236, 0.08);
+  }
+
+  .mobile-tx-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+  }
+
+  /* Connected Account Cards */
+  .account-card {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  /* Prevent iOS Safari auto-zoom on form focus (16px font-size) */
+  .k-input,
+  .k-select,
+  .k-textarea {
+    font-size: 16px;
+    padding: 11px 12px;
   }
 
   .csv-mapping-grid,
   .quick-add-grid {
     grid-template-columns: 1fr;
+  }
+
+  /* Bottom-sheet style Modals on mobile */
+  .modal-backdrop {
+    align-items: end;
+    padding: 0;
+  }
+
+  .modal-card {
+    max-width: 100%;
+    max-height: 92vh;
+    border-radius: 22px 22px 0 0;
+    padding: 18px 16px calc(20px + env(safe-area-inset-bottom, 0px));
+  }
+
+  /* Keep toast above mobile bottom dock */
+  .koppad-toast {
+    left: 12px;
+    right: 12px;
+    bottom: calc(78px + env(safe-area-inset-bottom, 0px));
+    max-width: none;
+    text-align: center;
   }
 }

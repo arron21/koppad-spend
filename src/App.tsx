@@ -520,6 +520,62 @@ export default function App() {
               />
             )}
           </main>
+
+          {/* Mobile Thumb-Friendly KopPad Bottom Tab Dock */}
+          <nav className="koppad-mobile-dock" aria-label="Mobile KopPad Navigation">
+            <button
+              type="button"
+              className={`mobile-dock-btn${activeTab === 'day-end' ? ' active' : ''}`}
+              onClick={() => {
+                soundEngine.playTap();
+                setActiveTab('day-end');
+              }}
+            >
+              <span className="mobile-dock-icon">🍓</span>
+              <span className="mobile-dock-label">Day-End</span>
+            </button>
+
+            <button
+              type="button"
+              className={`mobile-dock-btn${activeTab === 'sync' ? ' active' : ''}`}
+              onClick={() => {
+                soundEngine.playTap();
+                setActiveTab('sync');
+              }}
+            >
+              <span className="mobile-dock-icon">💳</span>
+              <span className="mobile-dock-label">Cards & CSV</span>
+            </button>
+
+            <button
+              type="button"
+              className={`mobile-dock-btn${activeTab === 'ledger' ? ' active' : ''}`}
+              onClick={() => {
+                soundEngine.playTap();
+                setActiveTab('ledger');
+              }}
+            >
+              <span className="mobile-dock-icon">📋</span>
+              <span className="mobile-dock-label">Ledger</span>
+            </button>
+
+            <button
+              type="button"
+              className={`mobile-dock-btn${activeTab === 'hidden' ? ' active' : ''}`}
+              onClick={() => {
+                soundEngine.playTap();
+                setActiveTab('hidden');
+              }}
+            >
+              <span className="mobile-dock-icon" style={{ position: 'relative' }}>
+                🙈
+                {hiddenTotalCount > 0 && (
+                  <span className="mobile-dock-badge">{hiddenTotalCount}</span>
+                )}
+              </span>
+              <span className="mobile-dock-label">Hidden</span>
+            </button>
+          </nav>
         </div>
       )}
 

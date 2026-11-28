@@ -177,7 +177,73 @@ export function LedgerManager({
           </div>
         </div>
 
-        <div className="k-table-wrap">
+        {/* Mobile Native Card List (<= 680px) */}
+        <div className="mobile-tx-list">
+          {filtered.length === 0 ? (
+            <div className="specimen-pending-slot">
+              No matching transactions for {report.date}.
+            </div>
+          ) : (
+            filtered.map((tx) => {
+              const cat = PIKMIN_CATEGORIES[tx.category];
+              return (
+                <div
+                  key={tx.id}
+                  className="mobile-tx-card"
+                  style={{ opacity: tx.is_excluded ? 0.65 : 1 }}
+                >
+                  <div className="mobile-tx-top">
+                    <div className="mobile-tx-title-group">
+                      <PikminSproutIcon category={tx.category} size={24} />
+                      <div style={{ minWidth: 0 }}>
+                        <div className="mobile-tx-merchant">{tx.merchant}</div>
+                        <div className="mobile-tx-sub">
+                          <span style={{ color: cat.color, fontWeight: 700 }}>{cat.label}</span>
+                          {' · '}
+                          <span>{tx.fruit_alias}</span>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="mobile-tx-price">{formatMoney(tx.amount)}</div>
+                  </div>
+
+                  <div className="mobile-tx-bottom">
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                      <span className={`card-chip ${tx.card_type}`}>
+                        {tx.card_type} · {tx.account_label}
+                      </span>
+                      {tx.is_excluded ? (
+                        <span style={{ fontSize: '0.72rem', color: 'var(--sunset-gold)', fontWeight: 700 }}>
+                          Filtered ({tx.exclude_reason || 'manual'})
+                        </span>
+                      ) : null}
+                    </div>
+
+                    <div className="mobile-tx-actions">
+                      <button type="button" className="mini-action-btn" onClick={() => onEditTx(tx)}>
+                        Edit
+                      </button>
+                      <button type="button" className="mini-action-btn" onClick={() => onToggleExclude(tx)}>
+                        {tx.is_excluded ? 'Restore' : 'Hide'}
+                      </button>
+                      <button
+                        type="button"
+                        className="mini-action-btn"
+                        style={{ color: '#fca5a5' }}
+                        onClick={() => onDeleteTx(tx)}
+                      >
+                        Del
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Desktop Table (> 680px) */}
+        <div className="k-table-wrap desktop-only-table">
           <table className="k-table">
             <thead>
               <tr>
@@ -233,7 +299,7 @@ export function LedgerManager({
                             Edit
                           </button>
                           <button type="button" className="mini-action-btn" onClick={() => onToggleExclude(tx)}>
-                            {tx.is_excluded ? 'Include' : 'Hide'}
+                            {tx.is_excluded ? 'Restore' : 'Hide'}
                           </button>
                           <button
                             type="button"
