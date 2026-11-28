@@ -249,3 +249,89 @@ export function formatMoney(amount: number): string {
   });
   return amount < 0 ? `-$${formatted}` : `$${formatted}`;
 }
+
+export interface SavingsSuggestion {
+  id: string;
+  captain: 'alph' | 'brittany' | 'charlie';
+  captainName: string;
+  priority: 'high' | 'medium' | 'good';
+  title: string;
+  detail: string;
+  estimatedMonthlySavings: number;
+  category?: PikminCategory;
+}
+
+export interface MonthlyInsightsResponse {
+  month: string;
+  previousMonth: string;
+  daysInMonth: number;
+  elapsedDays: number;
+  isCurrentOrFutureMonth: boolean;
+  overview: {
+    monthSpent: number;
+    monthlyBudget: number;
+    dailyTarget: number;
+    averageDailySpend: number;
+    projectedMonthEnd: number;
+    projectedVariance: number;
+    previousMonthSpent: number;
+    prevMonthSamePaceSpent: number;
+    paceDeltaPercent: number | null;
+    zeroSpendDays: number;
+    overTargetDays: number;
+    purchaseCount: number;
+  };
+  categories: Array<{
+    category: PikminCategory;
+    total: number;
+    prevTotal: number;
+    deltaDollars: number;
+    deltaPercent: number | null;
+    sharePercent: number;
+    count: number;
+  }>;
+  weekdayAverages: Array<{
+    dayIndex: number;
+    label: string;
+    averageSpend: number;
+    totalSpend: number;
+    dayCount: number;
+  }>;
+  weekendVsWeekday: {
+    weekdayAvg: number;
+    weekendAvg: number;
+    weekendMultiplier: number;
+  };
+  topMerchants: Array<{
+    merchant: string;
+    category: PikminCategory;
+    count: number;
+    total: number;
+    avgTicket: number;
+  }>;
+  smallHabitDrains: Array<{
+    merchant: string;
+    category: PikminCategory;
+    count: number;
+    total: number;
+    avgTicket: number;
+  }>;
+  recurringCharges: Array<{
+    merchant: string;
+    category: PikminCategory;
+    averageAmount: number;
+    occurrences: number;
+    lastDate: string;
+  }>;
+  sixMonthHistory: Array<{
+    month: string;
+    label: string;
+    total: number;
+    dining: number;
+    shopping: number;
+    groceries: number;
+    bills: number;
+    leisure: number;
+  }>;
+  suggestions: SavingsSuggestion[];
+}

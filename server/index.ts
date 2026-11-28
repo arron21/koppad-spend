@@ -39,6 +39,7 @@ import {
   sendSunsetSpendingNotification,
 } from './pushService.ts';
 import { clearAllTransactionsAndAccounts, seedDemoData } from './seed.ts';
+import { buildMonthlyInsights } from './insightsService.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -681,6 +682,22 @@ app.get('/api/transactions/hidden', async (req, res) => {
     totalCount: normalized.length,
     items: filtered,
   });
+});
+
+// Monthly Spending Trends & Smart Savings Advisor
+app.get('/api/insights/monthly', async (req, res) => {
+  try {
+    const monthParam =
+      typeof req.query.month === 'string' && /^\d{4}-\d{2}$/.test(req.query.month)
+        ? req.query.month
+        : undefined;
+    const report = await buildMonthlyInsights(monthParam);
+    res.json(report);
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Unable to compute monthly insights',
+    });
+  }
 });
 
 // Edit a transaction

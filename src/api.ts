@@ -6,6 +6,7 @@ import type {
   CsvPreviewResponse,
   DayReportResponse,
   MonthDaysResponse,
+  MonthlyInsightsResponse,
   PikminCategory,
   PlaidStatusResponse,
   Transaction,
@@ -58,6 +59,11 @@ export const api = {
 
   getMonthDays: (month?: string) =>
     request<MonthDaysResponse>(month ? `/api/days?month=${encodeURIComponent(month)}` : '/api/days'),
+
+  getMonthlyInsights: (month?: string) =>
+    request<MonthlyInsightsResponse>(
+      month ? `/api/insights/monthly?month=${encodeURIComponent(month)}` : '/api/insights/monthly'
+    ),
 
   getDayReport: (date: string) =>
     request<DayReportResponse>(`/api/day/${encodeURIComponent(date)}`),

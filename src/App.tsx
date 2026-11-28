@@ -9,6 +9,7 @@ import { LedgerManager } from './components/LedgerManager';
 import { LockScreen } from './components/LockScreen';
 import { BudgetSettingsModal, TransactionModal } from './components/Modals';
 import { DrakeEmblemIcon } from './components/PikminIcons';
+import { TrendsAdvisorView } from './components/TrendsAdvisorView';
 import type {
   AccountRecord,
   AppSettings,
@@ -19,7 +20,7 @@ import type {
   Transaction,
 } from './types';
 
-type ActiveTab = 'day-end' | 'sync' | 'ledger' | 'hidden';
+type ActiveTab = 'day-end' | 'trends' | 'sync' | 'ledger' | 'hidden';
 
 function getLocalToday(): string {
   const d = new Date();
@@ -348,6 +349,17 @@ export default function App() {
               </button>
               <button
                 type="button"
+                id="nav-trends"
+                className={`koppad-nav-btn${activeTab === 'trends' ? ' active' : ''}`}
+                onClick={() => {
+                  soundEngine.playTap();
+                  setActiveTab('trends');
+                }}
+              >
+                Trends & Save
+              </button>
+              <button
+                type="button"
                 id="nav-sync"
                 className={`koppad-nav-btn${activeTab === 'sync' ? ' active' : ''}`}
                 onClick={() => {
@@ -484,6 +496,11 @@ export default function App() {
                   setActiveTab('hidden');
                 }}
               />
+            ) : activeTab === 'trends' ? (
+              <TrendsAdvisorView
+                activeMonth={activeMonth}
+                onChangeMonth={handleChangeMonth}
+              />
             ) : activeTab === 'sync' ? (
               <CardSyncPanel
                 accounts={accounts}
@@ -537,6 +554,18 @@ export default function App() {
 
             <button
               type="button"
+              className={`mobile-dock-btn${activeTab === 'trends' ? ' active' : ''}`}
+              onClick={() => {
+                soundEngine.playTap();
+                setActiveTab('trends');
+              }}
+            >
+              <span className="mobile-dock-icon">📈</span>
+              <span className="mobile-dock-label">Trends</span>
+            </button>
+
+            <button
+              type="button"
               className={`mobile-dock-btn${activeTab === 'sync' ? ' active' : ''}`}
               onClick={() => {
                 soundEngine.playTap();
@@ -544,7 +573,7 @@ export default function App() {
               }}
             >
               <span className="mobile-dock-icon">💳</span>
-              <span className="mobile-dock-label">Cards & CSV</span>
+              <span className="mobile-dock-label">Cards</span>
             </button>
 
             <button
