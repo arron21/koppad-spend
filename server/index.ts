@@ -657,6 +657,32 @@ app.post('/api/transactions', async (req, res) => {
   res.status(201).json(created);
 });
 
+// List all hidden / excluded transactions across all dates
+app.get('/api/transactions/hidden', async (req, res) => {
+  const rows = await db.all<TxRow>(
+    'SELECT * FROM transactions WHERE is_excluded = 1 ORDER BY date DESC, created_at DESC LIMIT 500'
+  );
+  const normalized = rows.map((r) => ({
+    ...r,
+    amount: Number(r.amount),
+    is_excluded: Number(r.is_excluded),
+  }));
+
+  const monthFilter =
+    typeof req.query.month === 'string' && /^\d{4}-\d{2}$/.test(req.query.month)
+      ? req.query.month
+      : null;
+
+  const filtered = monthFilter
+    ? normalized.filter((t) => t.date.startsWith(monthFilter))
+    : normalized;
+
+  res.json({
+    totalCount: normalized.length,
+    items: filtered,
+  });
+});
+
 // Edit a transaction
 app.patch('/api/transactions/:id', async (req, res) => {
   const { id } = req.params;

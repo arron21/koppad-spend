@@ -4,6 +4,7 @@ import { soundEngine } from './audio/soundEngine';
 import { CardSyncPanel } from './components/CardSyncPanel';
 import { DayEndSequence } from './components/DayEndSequence';
 import { DayNavigator } from './components/DayNavigator';
+import { HiddenTransactionsView } from './components/HiddenTransactionsView';
 import { LedgerManager } from './components/LedgerManager';
 import { LockScreen } from './components/LockScreen';
 import { BudgetSettingsModal, TransactionModal } from './components/Modals';
@@ -18,7 +19,7 @@ import type {
   Transaction,
 } from './types';
 
-type ActiveTab = 'day-end' | 'sync' | 'ledger';
+type ActiveTab = 'day-end' | 'sync' | 'ledger' | 'hidden';
 
 function getLocalToday(): string {
   const d = new Date();
@@ -63,17 +64,21 @@ export default function App() {
     return () => window.clearTimeout(id);
   }, [toast]);
 
+  const [hiddenTotalCount, setHiddenTotalCount] = useState(0);
+
   const loadMonthAndMeta = useCallback(async (monthToLoad: string) => {
-    const [mData, accts, pStatus, appSettings] = await Promise.all([
+    const [mData, accts, pStatus, appSettings, hiddenData] = await Promise.all([
       api.getMonthDays(monthToLoad),
       api.getAccounts(),
       api.getPlaidStatus(),
       api.getSettings(),
+      api.getHiddenTransactions(),
     ]);
     setMonthData(mData);
     setAccounts(accts);
     setPlaidStatus(pStatus);
     setSettings(appSettings);
+    setHiddenTotalCount(hiddenData.totalCount);
     if (pStatus.dbBackend) setDbBackend(pStatus.dbBackend);
   }, []);
 
@@ -363,6 +368,34 @@ export default function App() {
               >
                 Ledger
               </button>
+              <button
+                type="button"
+                id="nav-hidden"
+                className={`koppad-nav-btn${activeTab === 'hidden' ? ' active' : ''}`}
+                onClick={() => {
+                  soundEngine.playTap();
+                  setActiveTab('hidden');
+                }}
+              >
+                <span>Hidden</span>
+                {hiddenTotalCount > 0 && (
+                  <span
+                    style={{
+                      fontSize: '0.72rem',
+                      fontFamily: 'var(--font-mono)',
+                      padding: '1px 6px',
+                      borderRadius: 999,
+                      background:
+                        activeTab === 'hidden'
+                          ? 'rgba(4, 25, 34, 0.22)'
+                          : 'rgba(247, 179, 77, 0.2)',
+                      color: activeTab === 'hidden' ? '#041922' : 'var(--sunset-gold)',
+                    }}
+                  >
+                    {hiddenTotalCount}
+                  </span>
+                )}
+              </button>
             </nav>
 
             <div className="koppad-actions">
@@ -446,6 +479,10 @@ export default function App() {
                   setEditingTx(null);
                   setTxModalMode('create');
                 }}
+                onOpenHiddenTab={() => {
+                  soundEngine.playTap();
+                  setActiveTab('hidden');
+                }}
               />
             ) : activeTab === 'sync' ? (
               <CardSyncPanel
@@ -455,6 +492,20 @@ export default function App() {
                 selectedDate={selectedDate}
                 onRefreshAll={refreshAll}
                 onNotify={notify}
+              />
+            ) : activeTab === 'hidden' ? (
+              <HiddenTransactionsView
+                activeMonth={activeMonth}
+                onSelectDate={(date) => {
+                  handleSelectDate(date);
+                  setActiveTab('day-end');
+                }}
+                onEditTx={(tx) => {
+                  setEditingTx(tx);
+                  setTxModalMode('edit');
+                }}
+                onRestoreTx={handleToggleExclude}
+                onDeleteTx={handleDeleteTransaction}
               />
             ) : (
               <LedgerManager

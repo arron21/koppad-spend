@@ -16,6 +16,7 @@ interface DayEndSequenceProps {
   onEditTx: (tx: Transaction) => void;
   onToggleExclude: (tx: Transaction) => Promise<void>;
   onOpenQuickAdd: () => void;
+  onOpenHiddenTab?: () => void;
 }
 
 type SequencePhase = 'intro' | 'tallying' | 'complete';
@@ -39,6 +40,7 @@ export function DayEndSequence({
   onEditTx,
   onToggleExclude,
   onOpenQuickAdd,
+  onOpenHiddenTab,
 }: DayEndSequenceProps) {
   const [phase, setPhase] = useState<SequencePhase>('intro');
   const [revealedCount, setRevealedCount] = useState(0);
@@ -283,21 +285,31 @@ export function DayEndSequence({
             </div>
           )}
 
-          {/* Auto-Filtered Transfers / Payments / Income Drawer */}
+          {/* Hidden & Auto-Filtered Transactions Drawer */}
           {report.excluded.length > 0 && (
             <div>
               <div className="excluded-toggle-bar">
                 <span>
-                  {report.excluded.length} non-purchase item{report.excluded.length === 1 ? '' : 's'} auto-filtered
-                  (card payments, transfers, income, or hidden)
+                  {report.excluded.length} hidden / filtered transaction{report.excluded.length === 1 ? '' : 's'} on this day
                 </span>
-                <button
-                  type="button"
-                  className="mini-action-btn"
-                  onClick={() => setShowExcluded((v) => !v)}
-                >
-                  {showExcluded ? 'Hide' : 'Review'}
-                </button>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button
+                    type="button"
+                    className="mini-action-btn"
+                    onClick={() => setShowExcluded((v) => !v)}
+                  >
+                    {showExcluded ? 'Collapse' : 'Show Day Hidden'}
+                  </button>
+                  {onOpenHiddenTab && (
+                    <button
+                      type="button"
+                      className="mini-action-btn"
+                      onClick={onOpenHiddenTab}
+                    >
+                      All Hidden ↗
+                    </button>
+                  )}
+                </div>
               </div>
               {showExcluded && (
                 <div className="excluded-list">
@@ -305,8 +317,8 @@ export function DayEndSequence({
                     <div key={tx.id} className="excluded-row">
                       <div>
                         <strong style={{ color: 'var(--text-primary)' }}>{tx.merchant}</strong>{' '}
-                        <span style={{ opacity: 0.7 }}>
-                          ({tx.exclude_reason?.replace('_', ' ') || 'excluded'} · {tx.account_label})
+                        <span style={{ opacity: 0.75 }}>
+                          ({tx.exclude_reason === 'manual' ? 'manually hidden' : tx.exclude_reason?.replace('_', ' ') || 'hidden'} · {tx.account_label})
                         </span>
                       </div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -316,7 +328,7 @@ export function DayEndSequence({
                           className="mini-action-btn"
                           onClick={() => onToggleExclude(tx)}
                         >
-                          Include
+                          Restore
                         </button>
                       </div>
                     </div>

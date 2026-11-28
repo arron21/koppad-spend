@@ -785,6 +785,16 @@ class EphemeralJsonDriver implements AsyncDbDriver {
       }
       return Array.from(map.values()) as unknown as T[];
     }
+    if (/^SELECT \* FROM transactions WHERE is_excluded = 1 ORDER BY date DESC/i.test(q)) {
+      return this.store.transactions
+        .filter((t) => Number(t.is_excluded) === 1)
+        .sort(
+          (a, b) =>
+            String(b.date).localeCompare(String(a.date)) ||
+            String(b.created_at).localeCompare(String(a.created_at))
+        )
+        .slice(0, 500) as unknown as T[];
+    }
     if (/^SELECT \* FROM transactions WHERE date = \?/i.test(q)) {
       const [date] = params;
       return this.store.transactions

@@ -106,6 +106,13 @@ export const api = {
       method: 'DELETE',
     }),
 
+  getHiddenTransactions: (month?: string) =>
+    request<{ totalCount: number; items: Transaction[] }>(
+      month
+        ? `/api/transactions/hidden?month=${encodeURIComponent(month)}`
+        : '/api/transactions/hidden'
+    ),
+
   previewCsv: (payload: {
     csvText: string;
     accountLabel: string;
