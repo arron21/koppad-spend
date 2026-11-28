@@ -37,7 +37,7 @@ export function PikminSpendChart({
     ...trend.map((p) =>
       chartMode === 'total'
         ? p.total
-        : Math.max(p.dining, p.shopping, p.groceries, p.bills, p.leisure)
+        : Math.max(p.dining, p.shopping, p.groceries, p.home, p.bills, p.leisure)
     ),
     25
   );

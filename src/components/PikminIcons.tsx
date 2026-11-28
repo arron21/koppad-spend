@@ -79,6 +79,23 @@ export function PikminSproutIcon({
       </svg>
     );
   }
+  if (category === 'home') {
+    // Moss Pikmin (emerald green + cozy sprout roof leaf)
+    return (
+      <svg width={size} height={size} viewBox="0 0 36 36" fill="none" aria-hidden="true">
+        <path d="M18 14V7.5" stroke="#7ce063" strokeWidth="2.2" strokeLinecap="round" />
+        <ellipse cx="14.2" cy="7.5" rx="4.2" ry="2.2" transform="rotate(-24 14.2 7.5)" fill="#7ce063" />
+        <ellipse cx="21.8" cy="7.5" rx="4.2" ry="2.2" transform="rotate(24 21.8 7.5)" fill="#7ce063" />
+        <ellipse cx="18" cy="23" rx="8.1" ry="8.2" fill="#34d399" />
+        <circle cx="15.1" cy="20.6" r="2.1" fill="#fff" />
+        <circle cx="20.9" cy="20.6" r="2.1" fill="#fff" />
+        <circle cx="15.3" cy="20.7" r="1" fill="#064e3b" />
+        <circle cx="20.7" cy="20.7" r="1" fill="#064e3b" />
+        <circle cx="12.6" cy="23.4" r="1.4" fill="#a7f3d0" fillOpacity="0.65" />
+        <circle cx="23.4" cy="23.4" r="1.4" fill="#a7f3d0" fillOpacity="0.65" />
+      </svg>
+    );
+  }
   if (category === 'bills') {
     // Rock Pikmin (faceted obsidian crystal body)
     return (
@@ -153,6 +170,17 @@ export function FruitSpecimenIcon({
         <circle cx="18" cy="23.5" r="5.8" fill="#7dd3fc" />
         <circle cx="12.5" cy="15.5" r="1.4" fill="#fff" fillOpacity="0.65" />
         <circle cx="16.4" cy="21.5" r="1.5" fill="#fff" fillOpacity="0.65" />
+      </svg>
+    );
+  }
+  if (category === 'home') {
+    // Hearthstone Gourd / Cozy Shelter Specimen
+    return (
+      <svg width={size} height={size} viewBox="0 0 36 36" fill="none" aria-hidden="true">
+        <path d="M18 7L29 16.2H25.8V28.5H10.2V16.2H7L18 7Z" fill="#34d399" />
+        <path d="M18 7L29 16.2H7L18 7Z" fill="#10b981" />
+        <rect x="15.2" y="20" width="5.6" height="8.5" rx="2.4" fill="#064e3b" />
+        <circle cx="18" cy="14" r="2.1" fill="#fef08a" />
       </svg>
     );
   }

@@ -1,4 +1,10 @@
-export type PikminCategory = 'dining' | 'shopping' | 'groceries' | 'bills' | 'leisure';
+export type PikminCategory =
+  | 'dining'
+  | 'shopping'
+  | 'groceries'
+  | 'home'
+  | 'bills'
+  | 'leisure';
 
 export interface Transaction {
   id: string;
@@ -46,6 +52,7 @@ export interface TrendPoint {
   dining: number;
   shopping: number;
   groceries: number;
+  home: number;
   bills: number;
   leisure: number;
 }
@@ -209,11 +216,19 @@ export const PIKMIN_CATEGORIES: Record<PikminCategory, PikminCategoryMeta> = {
   },
   groceries: {
     id: 'groceries',
-    label: 'Groceries & Home',
+    label: 'Groceries',
     pikminName: 'Blue Pikmin',
     color: '#38bdf8',
     softBg: 'rgba(56, 189, 248, 0.16)',
     specimenLabel: 'Dewdrop Melon',
+  },
+  home: {
+    id: 'home',
+    label: 'Home',
+    pikminName: 'Moss Pikmin',
+    color: '#34d399',
+    softBg: 'rgba(52, 211, 153, 0.16)',
+    specimenLabel: 'Hearthstone Gourd',
   },
   bills: {
     id: 'bills',
@@ -237,6 +252,7 @@ export const CATEGORY_LIST: PikminCategoryMeta[] = [
   PIKMIN_CATEGORIES.dining,
   PIKMIN_CATEGORIES.shopping,
   PIKMIN_CATEGORIES.groceries,
+  PIKMIN_CATEGORIES.home,
   PIKMIN_CATEGORIES.bills,
   PIKMIN_CATEGORIES.leisure,
 ];
@@ -330,6 +346,7 @@ export interface MonthlyInsightsResponse {
     dining: number;
     shopping: number;
     groceries: number;
+    home: number;
     bills: number;
     leisure: number;
   }>;

@@ -84,7 +84,7 @@ class PostgresDriver implements AsyncDbDriver {
         merchant TEXT NOT NULL,
         raw_description TEXT NOT NULL,
         amount DOUBLE PRECISION NOT NULL,
-        category TEXT NOT NULL CHECK(category IN ('dining', 'shopping', 'groceries', 'bills', 'leisure')),
+        category TEXT NOT NULL CHECK(category IN ('dining', 'shopping', 'groceries', 'home', 'bills', 'leisure')),
         fruit_alias TEXT NOT NULL,
         source TEXT NOT NULL CHECK(source IN ('plaid', 'mock_plaid', 'csv', 'manual')),
         external_id TEXT,
@@ -128,6 +128,29 @@ class PostgresDriver implements AsyncDbDriver {
         user_agent TEXT NOT NULL DEFAULT '',
         created_at TEXT NOT NULL
       );
+    `);
+
+    // Upgrade existing live Postgres CHECK constraint to allow 'home'
+    await this.pool.query(`
+      DO $$
+      DECLARE
+        con_name text;
+      BEGIN
+        FOR con_name IN
+          SELECT c.conname
+          FROM pg_constraint c
+          JOIN pg_class t ON c.conrelid = t.oid
+          WHERE t.relname = 'transactions'
+            AND c.contype = 'c'
+            AND pg_get_constraintdef(c.oid) ILIKE '%category%'
+            AND pg_get_constraintdef(c.oid) NOT ILIKE '%home%'
+        LOOP
+          EXECUTE format('ALTER TABLE transactions DROP CONSTRAINT %I', con_name);
+          ALTER TABLE transactions
+            ADD CONSTRAINT transactions_category_check
+            CHECK (category IN ('dining', 'shopping', 'groceries', 'home', 'bills', 'leisure'));
+        END LOOP;
+      END $$;
     `);
   }
 
@@ -198,7 +221,7 @@ class LocalSqliteDriver implements AsyncDbDriver {
         merchant TEXT NOT NULL,
         raw_description TEXT NOT NULL,
         amount REAL NOT NULL,
-        category TEXT NOT NULL CHECK(category IN ('dining', 'shopping', 'groceries', 'bills', 'leisure')),
+        category TEXT NOT NULL CHECK(category IN ('dining', 'shopping', 'groceries', 'home', 'bills', 'leisure')),
         fruit_alias TEXT NOT NULL,
         source TEXT NOT NULL CHECK(source IN ('plaid', 'mock_plaid', 'csv', 'manual')),
         external_id TEXT,
@@ -243,6 +266,42 @@ class LocalSqliteDriver implements AsyncDbDriver {
         created_at TEXT NOT NULL
       );
     `);
+
+    // Upgrade older local SQLite table CHECK constraint if needed
+    const tbl = this.sqlite
+      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'transactions'")
+      .get() as { sql?: string } | undefined;
+    if (tbl?.sql && !tbl.sql.includes("'home'")) {
+      this.sqlite.exec(`
+        PRAGMA foreign_keys = OFF;
+        CREATE TABLE transactions_new (
+          id TEXT PRIMARY KEY,
+          account_id TEXT REFERENCES accounts(id) ON DELETE SET NULL,
+          account_label TEXT NOT NULL,
+          card_type TEXT NOT NULL CHECK(card_type IN ('credit', 'debit', 'cash')),
+          date TEXT NOT NULL,
+          merchant TEXT NOT NULL,
+          raw_description TEXT NOT NULL,
+          amount REAL NOT NULL,
+          category TEXT NOT NULL CHECK(category IN ('dining', 'shopping', 'groceries', 'home', 'bills', 'leisure')),
+          fruit_alias TEXT NOT NULL,
+          source TEXT NOT NULL CHECK(source IN ('plaid', 'mock_plaid', 'csv', 'manual')),
+          external_id TEXT,
+          dedupe_hash TEXT NOT NULL UNIQUE,
+          is_excluded INTEGER NOT NULL DEFAULT 0,
+          exclude_reason TEXT,
+          notes TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL
+        );
+        INSERT INTO transactions_new SELECT * FROM transactions;
+        DROP TABLE transactions;
+        ALTER TABLE transactions_new RENAME TO transactions;
+        CREATE INDEX IF NOT EXISTS idx_transactions_date ON transactions(date);
+        CREATE INDEX IF NOT EXISTS idx_transactions_excluded ON transactions(is_excluded);
+        CREATE INDEX IF NOT EXISTS idx_transactions_account ON transactions(account_id);
+        PRAGMA foreign_keys = ON;
+      `);
+    }
   }
 
   public async run(sql: string, params: unknown[] = []): Promise<{ changes: number }> {

@@ -1,6 +1,12 @@
 import crypto from 'node:crypto';
 
-export type PikminCategory = 'dining' | 'shopping' | 'groceries' | 'bills' | 'leisure';
+export type PikminCategory =
+  | 'dining'
+  | 'shopping'
+  | 'groceries'
+  | 'home'
+  | 'bills'
+  | 'leisure';
 export type ExcludeReason = 'transfer' | 'income' | 'card_payment' | 'refund' | 'manual' | null;
 
 export interface ClassificationResult {
@@ -177,6 +183,35 @@ const CATEGORY_RULES: Array<{ category: PikminCategory; patterns: RegExp[] }> = 
     ],
   },
   {
+    category: 'home',
+    patterns: [
+      /home\s*depot/i,
+      /lowe'?s/i,
+      /ace\s*hardware/i,
+      /ikea/i,
+      /wayfair/i,
+      /crate\s*&\s*barrel/i,
+      /cb2\b/i,
+      /west\s*elm/i,
+      /pottery\s*barn/i,
+      /williams\s*sonoma/i,
+      /container\s*store/i,
+      /bed\s*bath/i,
+      /homegoods/i,
+      /mattress/i,
+      /furniture/i,
+      /decor/i,
+      /nursery/i,
+      /garden\s*center/i,
+      /cleaning/i,
+      /plumber/i,
+      /handyman/i,
+      /mortgage/i,
+      /\brent\b/i,
+      /hoa\b/i,
+    ],
+  },
+  {
     category: 'shopping',
     patterns: [
       /amazon/i,
@@ -185,15 +220,12 @@ const CATEGORY_RULES: Array<{ category: PikminCategory; patterns: RegExp[] }> = 
       /apple\.com/i,
       /apple\s*store/i,
       /best\s*buy/i,
-      /ikea/i,
       /uniqlo/i,
       /nike/i,
       /rei\b/i,
       /nordstrom/i,
       /sephora/i,
       /etsy/i,
-      /home\s*depot/i,
-      /lowe'?s/i,
       /muji/i,
       /daiso/i,
       /clothing/i,
@@ -227,6 +259,14 @@ const FRUIT_ALIASES: Record<PikminCategory, string[]> = {
     'Azure Ration Pack',
     'Fresh Pantry Pod',
     'Juicy Produce Bundle',
+  ],
+  home: [
+    'Hearthstone Gourd',
+    'Mossy Nest Timber',
+    'Cozy Sanctuary Pod',
+    'Emerald Planter Bulb',
+    'Koppai Shelter Relic',
+    'Homestead Seed',
   ],
   bills: [
     'Rocket Fuel Cell',
@@ -279,7 +319,10 @@ export function mapPlaidCategory(plaidPrimary?: string | null): PikminCategory |
   const upper = plaidPrimary.toUpperCase();
   if (upper.includes('FOOD_AND_DRINK')) return 'dining';
   if (upper.includes('GROCER')) return 'groceries';
-  if (upper.includes('GENERAL_MERCHANDISE') || upper.includes('HOME_IMPROVEMENT')) return 'shopping';
+  if (upper.includes('HOME_IMPROVEMENT') || upper === 'HOME' || upper.includes('FURNITURE')) {
+    return 'home';
+  }
+  if (upper.includes('GENERAL_MERCHANDISE')) return 'shopping';
   if (
     upper.includes('RENT_AND_UTILITIES') ||
     upper.includes('TRANSPORTATION') ||

@@ -92,6 +92,7 @@ export interface MonthlyInsightsReport {
     dining: number;
     shopping: number;
     groceries: number;
+    home: number;
     bills: number;
     leisure: number;
   }>;
@@ -125,12 +126,20 @@ function round2(n: number): number {
 const SUBSCRIPTION_PATTERNS =
   /spotify|netflix|hulu|disney|youtube|apple\.com\/bill|icloud|google\s*one|amazon\s*prime|patreon|openai|chatgpt|claude|nyt|gym|planet\s*fitness|equinox|comcast|xfinity|verizon|t-mobile|at&t|adobe|playstation|xbox|nintendo\s*online|audible|substack/i;
 
-const ALL_CATEGORIES: PikminCategory[] = ['dining', 'shopping', 'groceries', 'bills', 'leisure'];
+const ALL_CATEGORIES: PikminCategory[] = [
+  'dining',
+  'shopping',
+  'groceries',
+  'home',
+  'bills',
+  'leisure',
+];
 
 const CATEGORY_LABELS: Record<PikminCategory, string> = {
   dining: 'Dining & Coffee',
   shopping: 'Shopping & Tech',
-  groceries: 'Groceries & Home',
+  groceries: 'Groceries',
+  home: 'Home',
   bills: 'Bills & Transit',
   leisure: 'Fun & Travel',
 };
@@ -367,6 +376,7 @@ export async function buildMonthlyInsights(targetMonth?: string): Promise<Monthl
       dining: 0,
       shopping: 0,
       groceries: 0,
+      home: 0,
       bills: 0,
       leisure: 0,
     };

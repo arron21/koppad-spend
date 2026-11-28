@@ -169,6 +169,7 @@ function generateCaptainDebrief(params: {
       dining: 'Red (Dining)',
       shopping: 'Yellow (Shopping)',
       groceries: 'Blue (Groceries)',
+      home: 'Purple (Home)',
       bills: 'Rock (Bills & Transit)',
       leisure: 'Winged (Leisure)',
     };
@@ -407,6 +408,7 @@ app.get('/api/day/:date', async (req, res) => {
     dining: { total: 0, count: 0 },
     shopping: { total: 0, count: 0 },
     groceries: { total: 0, count: 0 },
+    home: { total: 0, count: 0 },
     bills: { total: 0, count: 0 },
     leisure: { total: 0, count: 0 },
   };
@@ -488,6 +490,7 @@ app.get('/api/day/:date', async (req, res) => {
       dining: number;
       shopping: number;
       groceries: number;
+      home: number;
       bills: number;
       leisure: number;
     }
@@ -503,6 +506,7 @@ app.get('/api/day/:date', async (req, res) => {
       dining: 0,
       shopping: 0,
       groceries: 0,
+      home: 0,
       bills: 0,
       leisure: 0,
     });
@@ -610,7 +614,14 @@ app.post('/api/transactions', async (req, res) => {
     return;
   }
 
-  const validCategories: PikminCategory[] = ['dining', 'shopping', 'groceries', 'bills', 'leisure'];
+  const validCategories: PikminCategory[] = [
+    'dining',
+    'shopping',
+    'groceries',
+    'home',
+    'bills',
+    'leisure',
+  ];
   const classified = classifyTransaction(cleanMerchant, parsedAmount);
   const finalCategory: PikminCategory = validCategories.includes(category)
     ? category
@@ -709,7 +720,14 @@ app.patch('/api/transactions/:id', async (req, res) => {
     return;
   }
 
-  const validCategories: PikminCategory[] = ['dining', 'shopping', 'groceries', 'bills', 'leisure'];
+  const validCategories: PikminCategory[] = [
+    'dining',
+    'shopping',
+    'groceries',
+    'home',
+    'bills',
+    'leisure',
+  ];
   const nextMerchant =
     typeof req.body?.merchant === 'string' && req.body.merchant.trim()
       ? req.body.merchant.trim().slice(0, 80)
