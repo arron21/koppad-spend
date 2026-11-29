@@ -3,6 +3,7 @@ export type PikminCategory =
   | 'shopping'
   | 'groceries'
   | 'home'
+  | 'self_care'
   | 'bills'
   | 'leisure';
 
@@ -53,6 +54,7 @@ export interface TrendPoint {
   shopping: number;
   groceries: number;
   home: number;
+  self_care: number;
   bills: number;
   leisure: number;
 }
@@ -230,6 +232,14 @@ export const PIKMIN_CATEGORIES: Record<PikminCategory, PikminCategoryMeta> = {
     softBg: 'rgba(52, 211, 153, 0.16)',
     specimenLabel: 'Hearthstone Gourd',
   },
+  self_care: {
+    id: 'self_care',
+    label: 'Self Care',
+    pikminName: 'White Pikmin',
+    color: '#fb923c',
+    softBg: 'rgba(251, 146, 60, 0.16)',
+    specimenLabel: 'Serenity Lotus',
+  },
   bills: {
     id: 'bills',
     label: 'Bills & Transit',
@@ -253,6 +263,7 @@ export const CATEGORY_LIST: PikminCategoryMeta[] = [
   PIKMIN_CATEGORIES.shopping,
   PIKMIN_CATEGORIES.groceries,
   PIKMIN_CATEGORIES.home,
+  PIKMIN_CATEGORIES.self_care,
   PIKMIN_CATEGORIES.bills,
   PIKMIN_CATEGORIES.leisure,
 ];
@@ -347,6 +358,7 @@ export interface MonthlyInsightsResponse {
     shopping: number;
     groceries: number;
     home: number;
+    self_care: number;
     bills: number;
     leisure: number;
   }>;

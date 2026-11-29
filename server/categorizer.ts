@@ -5,6 +5,7 @@ export type PikminCategory =
   | 'shopping'
   | 'groceries'
   | 'home'
+  | 'self_care'
   | 'bills'
   | 'leisure';
 export type ExcludeReason = 'transfer' | 'income' | 'card_payment' | 'refund' | 'manual' | null;
@@ -68,10 +69,54 @@ const CATEGORY_RULES: Array<{ category: PikminCategory; patterns: RegExp[] }> = 
       /grocery/i,
       /market/i,
       /supermarket/i,
+      /instacart/i,
+    ],
+  },
+  {
+    category: 'self_care',
+    patterns: [
+      /sephora/i,
+      /ulta\b/i,
+      /aesop/i,
+      /glossier/i,
+      /kiehl'?s/i,
+      /lush\b/i,
+      /bath\s*&\s*body/i,
+      /salon/i,
+      /barber/i,
+      /haircut/i,
+      /stylist/i,
+      /\bspa\b/i,
+      /massage/i,
+      /facial/i,
+      /skincare/i,
+      /nail\s*bar/i,
+      /manicure/i,
+      /pedicure/i,
+      /waxing/i,
+      /acupuncture/i,
+      /chiropract/i,
+      /therapy/i,
+      /counseling/i,
+      /headspace/i,
+      /calm\.com/i,
+      /peloton/i,
+      /equinox/i,
+      /orangetheory/i,
+      /soulcycle/i,
+      /barry'?s/i,
+      /corepower/i,
+      /pilates/i,
+      /\byoga\b/i,
+      /fitness/i,
+      /\bgym\b/i,
       /cvs/i,
       /walgreens/i,
+      /rite\s*aid/i,
       /pharmacy/i,
-      /instacart/i,
+      /vitamin/i,
+      /wellness/i,
+      /meditation/i,
     ],
   },
   {
@@ -140,7 +185,6 @@ const CATEGORY_RULES: Array<{ category: PikminCategory; patterns: RegExp[] }> = 
       /internet/i,
       /insurance/i,
       /geico/i,
-      /rent\b/i,
       /icloud/i,
       /google\s*one/i,
       /aws/i,
@@ -173,7 +217,6 @@ const CATEGORY_RULES: Array<{ category: PikminCategory; patterns: RegExp[] }> = 
       /southwest/i,
       /airbnb/i,
       /hotel/i,
-      /gym/i,
       /climbing/i,
       /bowling/i,
       /arcade/i,
@@ -224,7 +267,6 @@ const CATEGORY_RULES: Array<{ category: PikminCategory; patterns: RegExp[] }> = 
       /nike/i,
       /rei\b/i,
       /nordstrom/i,
-      /sephora/i,
       /etsy/i,
       /muji/i,
       /daiso/i,
@@ -267,6 +309,14 @@ const FRUIT_ALIASES: Record<PikminCategory, string[]> = {
     'Emerald Planter Bulb',
     'Koppai Shelter Relic',
     'Homestead Seed',
+  ],
+  self_care: [
+    'Serenity Lotus Dew',
+    'Lavender Balm Berry',
+    'Silk Petal Elixir',
+    'Radiant Glow Nectar',
+    'Soothing Spring Drop',
+    'Crystal Vitality Pod',
   ],
   bills: [
     'Rocket Fuel Cell',
@@ -319,6 +369,16 @@ export function mapPlaidCategory(plaidPrimary?: string | null): PikminCategory |
   const upper = plaidPrimary.toUpperCase();
   if (upper.includes('FOOD_AND_DRINK')) return 'dining';
   if (upper.includes('GROCER')) return 'groceries';
+  if (
+    upper.includes('PERSONAL_CARE') ||
+    upper.includes('SELF_CARE') ||
+    upper.includes('GYMS_AND_FITNESS') ||
+    upper.includes('HAIR_AND_BEAUTY') ||
+    upper.includes('PHARMACIES') ||
+    upper.includes('MEDICAL')
+  ) {
+    return 'self_care';
+  }
   if (upper.includes('HOME_IMPROVEMENT') || upper === 'HOME' || upper.includes('FURNITURE')) {
     return 'home';
   }
@@ -327,8 +387,7 @@ export function mapPlaidCategory(plaidPrimary?: string | null): PikminCategory |
     upper.includes('RENT_AND_UTILITIES') ||
     upper.includes('TRANSPORTATION') ||
     upper.includes('LOAN') ||
-    upper.includes('BANK_FEES') ||
-    upper.includes('MEDICAL')
+    upper.includes('BANK_FEES')
   ) {
     return 'bills';
   }

@@ -93,6 +93,7 @@ export interface MonthlyInsightsReport {
     shopping: number;
     groceries: number;
     home: number;
+    self_care: number;
     bills: number;
     leisure: number;
   }>;
@@ -131,6 +132,7 @@ const ALL_CATEGORIES: PikminCategory[] = [
   'shopping',
   'groceries',
   'home',
+  'self_care',
   'bills',
   'leisure',
 ];
@@ -140,6 +142,7 @@ const CATEGORY_LABELS: Record<PikminCategory, string> = {
   shopping: 'Shopping & Tech',
   groceries: 'Groceries',
   home: 'Home',
+  self_care: 'Self Care',
   bills: 'Bills & Transit',
   leisure: 'Fun & Travel',
 };
@@ -377,6 +380,7 @@ export async function buildMonthlyInsights(targetMonth?: string): Promise<Monthl
       shopping: 0,
       groceries: 0,
       home: 0,
+      self_care: 0,
       bills: 0,
       leisure: 0,
     };

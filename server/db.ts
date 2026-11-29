@@ -84,7 +84,7 @@ class PostgresDriver implements AsyncDbDriver {
         merchant TEXT NOT NULL,
         raw_description TEXT NOT NULL,
         amount DOUBLE PRECISION NOT NULL,
-        category TEXT NOT NULL CHECK(category IN ('dining', 'shopping', 'groceries', 'home', 'bills', 'leisure')),
+        category TEXT NOT NULL CHECK(category IN ('dining', 'shopping', 'groceries', 'home', 'self_care', 'bills', 'leisure')),
         fruit_alias TEXT NOT NULL,
         source TEXT NOT NULL CHECK(source IN ('plaid', 'mock_plaid', 'csv', 'manual')),
         external_id TEXT,
@@ -130,7 +130,7 @@ class PostgresDriver implements AsyncDbDriver {
       );
     `);
 
-    // Upgrade existing live Postgres CHECK constraint to allow 'home'
+    // Upgrade existing live Postgres CHECK constraint to allow 'home' and 'self_care'
     await this.pool.query(`
       DO $$
       DECLARE
@@ -143,13 +143,22 @@ class PostgresDriver implements AsyncDbDriver {
           WHERE t.relname = 'transactions'
             AND c.contype = 'c'
             AND pg_get_constraintdef(c.oid) ILIKE '%category%'
-            AND pg_get_constraintdef(c.oid) NOT ILIKE '%home%'
+            AND pg_get_constraintdef(c.oid) NOT ILIKE '%self_care%'
         LOOP
           EXECUTE format('ALTER TABLE transactions DROP CONSTRAINT %I', con_name);
+        END LOOP;
+        IF NOT EXISTS (
+          SELECT 1
+          FROM pg_constraint c
+          JOIN pg_class t ON c.conrelid = t.oid
+          WHERE t.relname = 'transactions'
+            AND c.contype = 'c'
+            AND pg_get_constraintdef(c.oid) ILIKE '%self_care%'
+        ) THEN
           ALTER TABLE transactions
             ADD CONSTRAINT transactions_category_check
-            CHECK (category IN ('dining', 'shopping', 'groceries', 'home', 'bills', 'leisure'));
-        END LOOP;
+            CHECK (category IN ('dining', 'shopping', 'groceries', 'home', 'self_care', 'bills', 'leisure'));
+        END IF;
       END $$;
     `);
   }
@@ -221,7 +230,7 @@ class LocalSqliteDriver implements AsyncDbDriver {
         merchant TEXT NOT NULL,
         raw_description TEXT NOT NULL,
         amount REAL NOT NULL,
-        category TEXT NOT NULL CHECK(category IN ('dining', 'shopping', 'groceries', 'home', 'bills', 'leisure')),
+        category TEXT NOT NULL CHECK(category IN ('dining', 'shopping', 'groceries', 'home', 'self_care', 'bills', 'leisure')),
         fruit_alias TEXT NOT NULL,
         source TEXT NOT NULL CHECK(source IN ('plaid', 'mock_plaid', 'csv', 'manual')),
         external_id TEXT,
@@ -271,7 +280,7 @@ class LocalSqliteDriver implements AsyncDbDriver {
     const tbl = this.sqlite
       .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'transactions'")
       .get() as { sql?: string } | undefined;
-    if (tbl?.sql && !tbl.sql.includes("'home'")) {
+    if (tbl?.sql && !tbl.sql.includes("'self_care'")) {
       this.sqlite.exec(`
         PRAGMA foreign_keys = OFF;
         CREATE TABLE transactions_new (
@@ -283,7 +292,7 @@ class LocalSqliteDriver implements AsyncDbDriver {
           merchant TEXT NOT NULL,
           raw_description TEXT NOT NULL,
           amount REAL NOT NULL,
-          category TEXT NOT NULL CHECK(category IN ('dining', 'shopping', 'groceries', 'home', 'bills', 'leisure')),
+          category TEXT NOT NULL CHECK(category IN ('dining', 'shopping', 'groceries', 'home', 'self_care', 'bills', 'leisure')),
           fruit_alias TEXT NOT NULL,
           source TEXT NOT NULL CHECK(source IN ('plaid', 'mock_plaid', 'csv', 'manual')),
           external_id TEXT,

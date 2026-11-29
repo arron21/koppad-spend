@@ -96,6 +96,24 @@ export function PikminSproutIcon({
       </svg>
     );
   }
+  if (category === 'self_care') {
+    // White Pikmin (ivory body + ruby eyes + warm coral-pink blossom)
+    return (
+      <svg width={size} height={size} viewBox="0 0 36 36" fill="none" aria-hidden="true">
+        <path d="M18 14.5V7.8" stroke="#7ce063" strokeWidth="2.2" strokeLinecap="round" />
+        <circle cx="18" cy="5.8" r="2.2" fill="#facc15" />
+        <circle cx="15.2" cy="5.8" r="1.9" fill="#fb923c" />
+        <circle cx="20.8" cy="5.8" r="1.9" fill="#fb923c" />
+        <circle cx="18" cy="3.1" r="1.9" fill="#fb923c" />
+        <circle cx="18" cy="8.5" r="1.9" fill="#fb923c" />
+        <ellipse cx="18" cy="23.2" rx="6.6" ry="7.8" fill="#f8fafc" />
+        <circle cx="15.4" cy="21" r="2.3" fill="#ef4444" />
+        <circle cx="20.6" cy="21" r="2.3" fill="#ef4444" />
+        <circle cx="14.8" cy="20.3" r="0.75" fill="#ffffff" />
+        <circle cx="20.0" cy="20.3" r="0.75" fill="#ffffff" />
+      </svg>
+    );
+  }
   if (category === 'bills') {
     // Rock Pikmin (faceted obsidian crystal body)
     return (
@@ -181,6 +199,18 @@ export function FruitSpecimenIcon({
         <path d="M18 7L29 16.2H7L18 7Z" fill="#10b981" />
         <rect x="15.2" y="20" width="5.6" height="8.5" rx="2.4" fill="#064e3b" />
         <circle cx="18" cy="14" r="2.1" fill="#fef08a" />
+      </svg>
+    );
+  }
+  if (category === 'self_care') {
+    // Serenity Lotus / Spa Elixir Bottle
+    return (
+      <svg width={size} height={size} viewBox="0 0 36 36" fill="none" aria-hidden="true">
+        <path d="M18 8C21.5 13 22.5 19.5 18 27C13.5 19.5 14.5 13 18 8Z" fill="#fb923c" />
+        <path d="M18 26C12 24.5 8 19.5 9.2 13.5C13.8 15 16.5 19.5 18 26Z" fill="#fdba74" fillOpacity="0.9" />
+        <path d="M18 26C24 24.5 28 19.5 26.8 13.5C22.2 15 19.5 19.5 18 26Z" fill="#fdba74" fillOpacity="0.9" />
+        <ellipse cx="18" cy="27.5" rx="8.5" ry="2.4" fill="#7ce063" fillOpacity="0.75" />
+        <circle cx="18" cy="6.2" r="1.5" fill="#fef08a" />
       </svg>
     );
   }

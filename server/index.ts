@@ -169,7 +169,8 @@ function generateCaptainDebrief(params: {
       dining: 'Red (Dining)',
       shopping: 'Yellow (Shopping)',
       groceries: 'Blue (Groceries)',
-      home: 'Purple (Home)',
+      home: 'Moss (Home)',
+      self_care: 'White (Self Care)',
       bills: 'Rock (Bills & Transit)',
       leisure: 'Winged (Leisure)',
     };
@@ -409,6 +410,7 @@ app.get('/api/day/:date', async (req, res) => {
     shopping: { total: 0, count: 0 },
     groceries: { total: 0, count: 0 },
     home: { total: 0, count: 0 },
+    self_care: { total: 0, count: 0 },
     bills: { total: 0, count: 0 },
     leisure: { total: 0, count: 0 },
   };
@@ -491,6 +493,7 @@ app.get('/api/day/:date', async (req, res) => {
       shopping: number;
       groceries: number;
       home: number;
+      self_care: number;
       bills: number;
       leisure: number;
     }
@@ -507,6 +510,7 @@ app.get('/api/day/:date', async (req, res) => {
       shopping: 0,
       groceries: 0,
       home: 0,
+      self_care: 0,
       bills: 0,
       leisure: 0,
     });
@@ -619,6 +623,7 @@ app.post('/api/transactions', async (req, res) => {
     'shopping',
     'groceries',
     'home',
+    'self_care',
     'bills',
     'leisure',
   ];
@@ -725,6 +730,7 @@ app.patch('/api/transactions/:id', async (req, res) => {
     'shopping',
     'groceries',
     'home',
+    'self_care',
     'bills',
     'leisure',
   ];
