@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { soundEngine } from '../audio/soundEngine';
 import { formatMoney } from '../types';
-import type { DayReportResponse, Transaction } from '../types';
+import type { DayReportResponse, RefundStatus, Transaction } from '../types';
 import { CaptainsLog } from './CaptainsLog';
 import { JuiceReserveGauge } from './JuiceReserveGauge';
 import { DrakeEmblemIcon } from './PikminIcons';
@@ -15,6 +15,7 @@ interface DayEndSequenceProps {
   onSaveNote: (date: string, note: string) => Promise<void>;
   onEditTx: (tx: Transaction) => void;
   onToggleExclude: (tx: Transaction) => Promise<void>;
+  onSetRefundStatus: (tx: Transaction, status: RefundStatus) => Promise<void>;
   onOpenQuickAdd: () => void;
   onOpenHiddenTab?: () => void;
 }
@@ -39,6 +40,7 @@ export function DayEndSequence({
   onSaveNote,
   onEditTx,
   onToggleExclude,
+  onSetRefundStatus,
   onOpenQuickAdd,
   onOpenHiddenTab,
 }: DayEndSequenceProps) {
@@ -274,6 +276,7 @@ export function DayEndSequence({
                   isLatest={phase === 'tallying' && idx === visiblePurchases.length - 1}
                   onEdit={onEditTx}
                   onToggleExclude={onToggleExclude}
+                  onSetRefundStatus={onSetRefundStatus}
                 />
               ))}
 
@@ -285,12 +288,12 @@ export function DayEndSequence({
             </div>
           )}
 
-          {/* Hidden & Auto-Filtered Transactions Drawer */}
+          {/* Hidden, Refunded & Auto-Filtered Transactions Drawer */}
           {report.excluded.length > 0 && (
             <div>
               <div className="excluded-toggle-bar">
                 <span>
-                  {report.excluded.length} hidden / filtered transaction{report.excluded.length === 1 ? '' : 's'} on this day
+                  {report.excluded.length} hidden / refunded / filtered item{report.excluded.length === 1 ? '' : 's'} on this day
                 </span>
                 <div style={{ display: 'flex', gap: 6 }}>
                   <button
@@ -313,26 +316,54 @@ export function DayEndSequence({
               </div>
               {showExcluded && (
                 <div className="excluded-list">
-                  {report.excluded.map((tx) => (
-                    <div key={tx.id} className="excluded-row">
-                      <div>
-                        <strong style={{ color: 'var(--text-primary)' }}>{tx.merchant}</strong>{' '}
-                        <span style={{ opacity: 0.75 }}>
-                          ({tx.exclude_reason === 'manual' ? 'manually hidden' : tx.exclude_reason?.replace('_', ' ') || 'hidden'} · {tx.account_label})
-                        </span>
+                  {report.excluded.map((tx) => {
+                    const isPendingRefund =
+                      tx.refund_status === 'pending_refund' || tx.exclude_reason === 'pending_refund';
+                    const isRefunded =
+                      tx.refund_status === 'refunded' || tx.exclude_reason === 'refunded';
+
+                    return (
+                      <div key={tx.id} className="excluded-row">
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          <strong style={{ color: 'var(--text-primary)' }}>{tx.merchant}</strong>
+                          {isPendingRefund ? (
+                            <span className="refund-status-pill pending_refund">
+                              ⏳ Will Be Refunded
+                            </span>
+                          ) : isRefunded ? (
+                            <span className="refund-status-pill refunded">
+                              ↩ Refunded
+                            </span>
+                          ) : (
+                            <span style={{ opacity: 0.75 }}>
+                              ({tx.exclude_reason === 'manual' ? 'manually hidden' : tx.exclude_reason?.replace('_', ' ') || 'hidden'})
+                            </span>
+                          )}
+                          <span style={{ opacity: 0.7, fontSize: '0.74rem' }}>· {tx.account_label}</span>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          <span style={{ fontFamily: 'var(--font-mono)' }}>{formatMoney(tx.amount)}</span>
+                          {isPendingRefund && (
+                            <button
+                              type="button"
+                              className="mini-action-btn refund-done-btn"
+                              onClick={() => onSetRefundStatus(tx, 'refunded')}
+                              title="Mark as Has Been Refunded"
+                            >
+                              ✓ Mark Refunded
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="mini-action-btn"
+                            onClick={() => onToggleExclude(tx)}
+                          >
+                            Restore
+                          </button>
+                        </div>
                       </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <span style={{ fontFamily: 'var(--font-mono)' }}>{formatMoney(tx.amount)}</span>
-                        <button
-                          type="button"
-                          className="mini-action-btn"
-                          onClick={() => onToggleExclude(tx)}
-                        >
-                          Restore
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>

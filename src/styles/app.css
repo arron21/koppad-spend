@@ -693,6 +693,51 @@ body {
   color: var(--text-primary);
 }
 
+.mini-action-btn.refund-pending-btn {
+  color: #ffd479;
+  background: rgba(247, 179, 77, 0.14);
+  border: 1px solid rgba(247, 179, 77, 0.26);
+}
+
+.mini-action-btn.refund-pending-btn:hover {
+  background: rgba(247, 179, 77, 0.28);
+  color: #fff5db;
+}
+
+.mini-action-btn.refund-done-btn {
+  color: #8ce973;
+  background: rgba(124, 224, 99, 0.14);
+  border: 1px solid rgba(124, 224, 99, 0.28);
+}
+
+.mini-action-btn.refund-done-btn:hover {
+  background: rgba(124, 224, 99, 0.28);
+  color: #ecffe6;
+}
+
+.refund-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.refund-status-pill.pending_refund {
+  color: #ffd479;
+  background: rgba(247, 179, 77, 0.18);
+  border: 1px solid rgba(247, 179, 77, 0.34);
+}
+
+.refund-status-pill.refunded {
+  color: #8ce973;
+  background: rgba(124, 224, 99, 0.18);
+  border: 1px solid rgba(124, 224, 99, 0.34);
+}
+
 .specimen-pending-slot {
   padding: 12px 14px;
   border-radius: var(--radius-md);
@@ -1765,8 +1810,8 @@ body {
 
   /* Purchase Specimen Cards on Mobile */
   .specimen-card {
-    grid-template-columns: 40px minmax(0, 1fr) auto;
-    gap: 10px;
+    grid-template-columns: 40px minmax(0, 1fr);
+    gap: 8px 10px;
     padding: 11px 12px;
   }
 
@@ -1792,13 +1837,27 @@ body {
     gap: 5px;
   }
 
+  .specimen-right {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    width: 100%;
+    padding-top: 8px;
+    border-top: 1px solid rgba(164, 228, 236, 0.08);
+  }
+
   .specimen-price {
-    font-size: 0.98rem;
+    font-size: 1rem;
   }
 
   .specimen-mini-actions {
     opacity: 1;
     gap: 5px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
   }
 
   .mini-action-btn {

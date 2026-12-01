@@ -1,4 +1,4 @@
-const CACHE_NAME = 'koppad-shell-v5';
+const CACHE_NAME = 'koppad-shell-v6';
 const SHELL_ASSETS = [
   '/',
   '/manifest.webmanifest',

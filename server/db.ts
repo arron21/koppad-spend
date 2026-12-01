@@ -91,6 +91,7 @@ class PostgresDriver implements AsyncDbDriver {
         dedupe_hash TEXT NOT NULL UNIQUE,
         is_excluded INTEGER NOT NULL DEFAULT 0,
         exclude_reason TEXT,
+        refund_status TEXT NOT NULL DEFAULT 'none',
         notes TEXT NOT NULL DEFAULT '',
         created_at TEXT NOT NULL
       );
@@ -129,6 +130,11 @@ class PostgresDriver implements AsyncDbDriver {
         created_at TEXT NOT NULL
       );
     `);
+
+    // Add refund_status column on existing live Postgres databases seamlessly
+    await this.pool.query(
+      `ALTER TABLE transactions ADD COLUMN IF NOT EXISTS refund_status TEXT NOT NULL DEFAULT 'none'`
+    );
 
     // Upgrade existing live Postgres CHECK constraint to allow 'home' and 'self_care'
     await this.pool.query(`
@@ -237,6 +243,7 @@ class LocalSqliteDriver implements AsyncDbDriver {
         dedupe_hash TEXT NOT NULL UNIQUE,
         is_excluded INTEGER NOT NULL DEFAULT 0,
         exclude_reason TEXT,
+        refund_status TEXT NOT NULL DEFAULT 'none',
         notes TEXT NOT NULL DEFAULT '',
         created_at TEXT NOT NULL
       );
@@ -276,6 +283,16 @@ class LocalSqliteDriver implements AsyncDbDriver {
       );
     `);
 
+    // Ensure refund_status column exists on existing local SQLite databases
+    const cols = this.sqlite.prepare("PRAGMA table_info('transactions')").all() as Array<{
+      name: string;
+    }>;
+    if (cols.length > 0 && !cols.some((c) => c.name === 'refund_status')) {
+      this.sqlite.exec(
+        "ALTER TABLE transactions ADD COLUMN refund_status TEXT NOT NULL DEFAULT 'none'"
+      );
+    }
+
     // Upgrade older local SQLite table CHECK constraint if needed
     const tbl = this.sqlite
       .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'transactions'")
@@ -299,6 +316,7 @@ class LocalSqliteDriver implements AsyncDbDriver {
           dedupe_hash TEXT NOT NULL UNIQUE,
           is_excluded INTEGER NOT NULL DEFAULT 0,
           exclude_reason TEXT,
+          refund_status TEXT NOT NULL DEFAULT 'none',
           notes TEXT NOT NULL DEFAULT '',
           created_at TEXT NOT NULL
         );
@@ -544,6 +562,9 @@ class EphemeralJsonDriver implements AsyncDbDriver {
           category,
           fruit_alias,
           dedupe_hash,
+          is_excluded,
+          exclude_reason,
+          refund_status,
           notes,
           created_at,
         ] = params;
@@ -561,8 +582,9 @@ class EphemeralJsonDriver implements AsyncDbDriver {
           source: 'manual',
           external_id: null,
           dedupe_hash,
-          is_excluded: 0,
-          exclude_reason: null,
+          is_excluded: is_excluded ?? 0,
+          exclude_reason: exclude_reason ?? null,
+          refund_status: refund_status ?? 'none',
           notes,
           created_at,
         };
@@ -599,6 +621,7 @@ class EphemeralJsonDriver implements AsyncDbDriver {
           dedupe_hash,
           is_excluded,
           exclude_reason,
+          refund_status: 'none',
           notes: '',
           created_at,
         };
@@ -636,6 +659,7 @@ class EphemeralJsonDriver implements AsyncDbDriver {
           dedupe_hash,
           is_excluded,
           exclude_reason,
+          refund_status: 'none',
           notes: '',
           created_at,
         };
@@ -665,6 +689,7 @@ class EphemeralJsonDriver implements AsyncDbDriver {
         notes,
         is_excluded,
         exclude_reason,
+        refund_status,
         id,
       ] = params;
       const tx = this.store.transactions.find((t) => t.id === id);
@@ -678,6 +703,7 @@ class EphemeralJsonDriver implements AsyncDbDriver {
         notes,
         is_excluded,
         exclude_reason,
+        refund_status: refund_status ?? tx.refund_status ?? 'none',
       });
       this.save();
       return { changes: 1 };

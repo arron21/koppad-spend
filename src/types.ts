@@ -7,6 +7,8 @@ export type PikminCategory =
   | 'bills'
   | 'leisure';
 
+export type RefundStatus = 'none' | 'pending_refund' | 'refunded';
+
 export interface Transaction {
   id: string;
   account_id: string | null;
@@ -22,6 +24,7 @@ export interface Transaction {
   external_id: string | null;
   is_excluded: number;
   exclude_reason: string | null;
+  refund_status?: RefundStatus;
   notes: string;
   created_at: string;
 }

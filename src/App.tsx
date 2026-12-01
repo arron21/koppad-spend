@@ -17,6 +17,7 @@ import type {
   MonthDaysResponse,
   PikminCategory,
   PlaidStatusResponse,
+  RefundStatus,
   Transaction,
 } from './types';
 
@@ -230,10 +231,17 @@ export default function App() {
     cardType: 'credit' | 'debit' | 'cash';
     accountLabel?: string;
     notes?: string;
+    refundStatus?: RefundStatus;
   }) => {
     await api.createTransaction(payload);
     soundEngine.playPurchasePop(dayReport?.purchases.length ?? 0);
-    notify(`Logged ${payload.merchant} ($${payload.amount.toFixed(2)})`);
+    if (payload.refundStatus === 'pending_refund') {
+      notify(`Logged ${payload.merchant} ($${payload.amount.toFixed(2)}) as Will Be Refunded`);
+    } else if (payload.refundStatus === 'refunded') {
+      notify(`Logged ${payload.merchant} ($${payload.amount.toFixed(2)}) as Refunded`);
+    } else {
+      notify(`Logged ${payload.merchant} ($${payload.amount.toFixed(2)})`);
+    }
     await refreshAll(payload.date !== selectedDate ? payload.date : undefined);
   };
 
@@ -245,11 +253,25 @@ export default function App() {
       category: PikminCategory;
       date: string;
       notes: string;
+      refund_status: RefundStatus;
     }
   ) => {
     await api.updateTransaction(id, patch);
     soundEngine.playTap();
     notify('Purchase specimen updated.');
+    await refreshAll();
+  };
+
+  const handleSetRefundStatus = async (tx: Transaction, status: RefundStatus) => {
+    await api.updateTransaction(tx.id, { refund_status: status });
+    soundEngine.playTap();
+    if (status === 'pending_refund') {
+      notify(`⏳ Marked "${tx.merchant}" as Will Be Refunded (excluded from spend).`);
+    } else if (status === 'refunded') {
+      notify(`↩ Marked "${tx.merchant}" as Refunded (excluded from spend).`);
+    } else {
+      notify(`Restored "${tx.merchant}" to daily spending total.`);
+    }
     await refreshAll();
   };
 
@@ -487,6 +509,7 @@ export default function App() {
                   setTxModalMode('edit');
                 }}
                 onToggleExclude={handleToggleExclude}
+                onSetRefundStatus={handleSetRefundStatus}
                 onOpenQuickAdd={() => {
                   setEditingTx(null);
                   setTxModalMode('create');
@@ -522,6 +545,7 @@ export default function App() {
                   setTxModalMode('edit');
                 }}
                 onRestoreTx={handleToggleExclude}
+                onSetRefundStatus={handleSetRefundStatus}
                 onDeleteTx={handleDeleteTransaction}
               />
             ) : (
@@ -533,6 +557,7 @@ export default function App() {
                   setTxModalMode('edit');
                 }}
                 onToggleExclude={handleToggleExclude}
+                onSetRefundStatus={handleSetRefundStatus}
                 onDeleteTx={handleDeleteTransaction}
               />
             )}

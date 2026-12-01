@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { CATEGORY_LIST } from '../types';
-import type { AppSettings, PikminCategory, Transaction } from '../types';
+import type { AppSettings, PikminCategory, RefundStatus, Transaction } from '../types';
 import { PushNotificationControls } from './PushNotificationControls';
 
 interface TransactionModalProps {
@@ -16,6 +16,7 @@ interface TransactionModalProps {
     cardType: 'credit' | 'debit' | 'cash';
     accountLabel?: string;
     notes?: string;
+    refundStatus?: RefundStatus;
   }) => Promise<void>;
   onSaveEdit: (
     id: string,
@@ -25,6 +26,7 @@ interface TransactionModalProps {
       category: PikminCategory;
       date: string;
       notes: string;
+      refund_status: RefundStatus;
     }
   ) => Promise<void>;
   onDelete?: (tx: Transaction) => Promise<void>;
@@ -48,6 +50,14 @@ export function TransactionModal({
   );
   const [accountLabel, setAccountLabel] = useState(transaction?.account_label ?? '');
   const [notes, setNotes] = useState(transaction?.notes ?? '');
+  const [refundStatus, setRefundStatus] = useState<RefundStatus>(
+    transaction?.refund_status ??
+      (transaction?.exclude_reason === 'pending_refund'
+        ? 'pending_refund'
+        : transaction?.exclude_reason === 'refunded'
+          ? 'refunded'
+          : 'none')
+  );
   const [saving, setSaving] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -63,6 +73,7 @@ export function TransactionModal({
           category,
           date,
           notes,
+          refund_status: refundStatus,
         });
       } else {
         await onSaveCreate({
@@ -73,6 +84,7 @@ export function TransactionModal({
           cardType,
           accountLabel: accountLabel.trim() || undefined,
           notes,
+          refundStatus,
         });
       }
       onClose();
@@ -151,7 +163,23 @@ export function TransactionModal({
               </select>
             </div>
 
-            {mode === 'create' && (
+            <div className="form-field">
+              <label htmlFor="modal-refund-status">Refund Status</label>
+              <select
+                id="modal-refund-status"
+                className="k-select"
+                value={refundStatus}
+                onChange={(e) => setRefundStatus(e.target.value as RefundStatus)}
+              >
+                <option value="none">Normal Purchase (Counted)</option>
+                <option value="pending_refund">⏳ Will Be Refunded (Exclude)</option>
+                <option value="refunded">↩ Has Been Refunded (Exclude)</option>
+              </select>
+            </div>
+          </div>
+
+          {mode === 'create' && (
+            <div className="csv-mapping-grid">
               <div className="form-field">
                 <label htmlFor="modal-card-type">Card Type</label>
                 <select
@@ -165,19 +193,17 @@ export function TransactionModal({
                   <option value="cash">Cash</option>
                 </select>
               </div>
-            )}
-          </div>
 
-          {mode === 'create' && (
-            <div className="form-field">
-              <label htmlFor="modal-card-label">Card Label (Optional)</label>
-              <input
-                id="modal-card-label"
-                className="k-input"
-                placeholder="e.g. Sapphire Reserve ••4821"
-                value={accountLabel}
-                onChange={(e) => setAccountLabel(e.target.value)}
-              />
+              <div className="form-field">
+                <label htmlFor="modal-card-label">Card Label (Optional)</label>
+                <input
+                  id="modal-card-label"
+                  className="k-input"
+                  placeholder="e.g. Sapphire Reserve ••4821"
+                  value={accountLabel}
+                  onChange={(e) => setAccountLabel(e.target.value)}
+                />
+              </div>
             </div>
           )}
 

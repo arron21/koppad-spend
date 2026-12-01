@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import { PIKMIN_CATEGORIES, formatMoney } from '../types';
-import type { Transaction } from '../types';
+import type { RefundStatus, Transaction } from '../types';
 import { PikminSproutIcon } from './PikminIcons';
 
 interface HiddenTransactionsViewProps {
@@ -9,27 +9,70 @@ interface HiddenTransactionsViewProps {
   onSelectDate: (date: string) => void;
   onEditTx: (tx: Transaction) => void;
   onRestoreTx: (tx: Transaction) => Promise<void>;
+  onSetRefundStatus: (tx: Transaction, status: RefundStatus) => Promise<void>;
   onDeleteTx: (tx: Transaction) => Promise<void>;
 }
 
-type ReasonFilter = 'all' | 'manual' | 'card_payment' | 'transfer' | 'income' | 'refund';
+type ReasonFilter =
+  | 'all'
+  | 'pending_refund'
+  | 'refunded'
+  | 'manual'
+  | 'card_payment'
+  | 'transfer'
+  | 'income'
+  | 'refund';
 
 const REASON_LABELS: Record<ReasonFilter, string> = {
   all: 'All Hidden',
+  pending_refund: '⏳ Will Be Refunded',
+  refunded: '↩ Has Been Refunded',
   manual: 'Manually Hidden',
   card_payment: 'Card Payments',
   transfer: 'Transfers',
   income: 'Income / Payroll',
-  refund: 'Refunds / Credits',
+  refund: 'Bank Credits',
 };
 
-function formatReasonBadge(reason: string | null): { label: string; color: string; bg: string } {
+function getNormalizedReason(tx: Transaction): ReasonFilter {
+  if (tx.refund_status === 'pending_refund' || tx.exclude_reason === 'pending_refund') {
+    return 'pending_refund';
+  }
+  if (tx.refund_status === 'refunded' || tx.exclude_reason === 'refunded') {
+    return 'refunded';
+  }
+  const r = tx.exclude_reason || 'manual';
+  if (
+    r === 'manual' ||
+    r === 'card_payment' ||
+    r === 'transfer' ||
+    r === 'income' ||
+    r === 'refund'
+  ) {
+    return r;
+  }
+  return 'manual';
+}
+
+function formatReasonBadge(reason: ReasonFilter): { label: string; color: string; bg: string } {
   switch (reason) {
+    case 'pending_refund':
+      return {
+        label: '⏳ Will Be Refunded',
+        color: '#ffd479',
+        bg: 'rgba(247, 179, 77, 0.2)',
+      };
+    case 'refunded':
+      return {
+        label: '↩ Has Been Refunded',
+        color: '#8ce973',
+        bg: 'rgba(124, 224, 99, 0.2)',
+      };
     case 'manual':
       return {
         label: 'Manually Hidden',
         color: '#ffd479',
-        bg: 'rgba(247, 179, 77, 0.18)',
+        bg: 'rgba(247, 179, 77, 0.14)',
       };
     case 'card_payment':
       return {
@@ -51,7 +94,7 @@ function formatReasonBadge(reason: string | null): { label: string; color: strin
       };
     case 'refund':
       return {
-        label: 'Refund / Credit',
+        label: 'Bank Credit / Refund',
         color: '#f472b6',
         bg: 'rgba(244, 114, 182, 0.16)',
       };
@@ -69,6 +112,7 @@ export function HiddenTransactionsView({
   onSelectDate,
   onEditTx,
   onRestoreTx,
+  onSetRefundStatus,
   onDeleteTx,
 }: HiddenTransactionsViewProps) {
   const [items, setItems] = useState<Transaction[]>([]);
@@ -97,6 +141,8 @@ export function HiddenTransactionsView({
   const reasonCounts = useMemo(() => {
     const counts: Record<ReasonFilter, number> = {
       all: items.length,
+      pending_refund: 0,
+      refunded: 0,
       manual: 0,
       card_payment: 0,
       transfer: 0,
@@ -104,9 +150,8 @@ export function HiddenTransactionsView({
       refund: 0,
     };
     for (const tx of items) {
-      const r = (tx.exclude_reason || 'manual') as ReasonFilter;
-      if (r in counts) counts[r] += 1;
-      else counts.manual += 1;
+      const r = getNormalizedReason(tx);
+      counts[r] += 1;
     }
     return counts;
   }, [items]);
@@ -114,7 +159,7 @@ export function HiddenTransactionsView({
   const visibleItems = useMemo(() => {
     const q = search.trim().toLowerCase();
     return items.filter((tx) => {
-      const normalizedReason = tx.exclude_reason || 'manual';
+      const normalizedReason = getNormalizedReason(tx);
       if (reasonFilter !== 'all' && normalizedReason !== reasonFilter) {
         return false;
       }
@@ -136,6 +181,22 @@ export function HiddenTransactionsView({
     }
   };
 
+  const handleMarkRefunded = async (tx: Transaction) => {
+    setBusyId(tx.id);
+    try {
+      await onSetRefundStatus(tx, 'refunded');
+      setItems((prev) =>
+        prev.map((item) =>
+          item.id === tx.id
+            ? { ...item, refund_status: 'refunded', exclude_reason: 'refunded' }
+            : item
+        )
+      );
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const handleDelete = async (tx: Transaction) => {
     setBusyId(tx.id);
     try {
@@ -151,9 +212,9 @@ export function HiddenTransactionsView({
       <section className="k-panel" aria-label="Hidden and Filtered Transactions">
         <div className="k-panel-header">
           <div>
-            <h2 className="k-panel-title">Hidden & Filtered Transactions</h2>
+            <h2 className="k-panel-title">Hidden, Pending Refund & Filtered Transactions</h2>
             <div className="k-panel-meta">
-              Every transaction excluded from your Day-End spending totals (manually hidden purchases, credit card payments, transfers, income, and refunds). Click <strong>Restore to Day</strong> to count any item again.
+              Every transaction excluded from your Day-End spending totals (purchases awaiting refund, completed refunds, manually hidden items, card payments, and transfers). Click <strong>✓ Mark Refunded</strong> once a pending refund hits your card, or <strong>Restore</strong> to count any item again.
             </div>
           </div>
 
@@ -225,13 +286,14 @@ export function HiddenTransactionsView({
           ) : visibleItems.length === 0 ? (
             <div className="specimen-pending-slot">
               {items.length === 0
-                ? 'No hidden transactions yet!'
+                ? 'No hidden or refunded transactions yet!'
                 : 'No hidden transactions match your current filter.'}
             </div>
           ) : (
             visibleItems.map((tx) => {
               const cat = PIKMIN_CATEGORIES[tx.category];
-              const badge = formatReasonBadge(tx.exclude_reason);
+              const reason = getNormalizedReason(tx);
+              const badge = formatReasonBadge(reason);
               const isBusy = busyId === tx.id;
 
               return (
@@ -277,7 +339,18 @@ export function HiddenTransactionsView({
                       </span>
                     </div>
 
-                    <div className="mobile-tx-actions">
+                    <div className="mobile-tx-actions" style={{ flexWrap: 'wrap' }}>
+                      {reason === 'pending_refund' && (
+                        <button
+                          type="button"
+                          className="mini-action-btn refund-done-btn"
+                          disabled={isBusy}
+                          style={{ padding: '5px 10px', fontSize: '0.75rem' }}
+                          onClick={() => handleMarkRefunded(tx)}
+                        >
+                          ✓ Mark Refunded
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="k-btn k-btn-cyan"
@@ -319,7 +392,7 @@ export function HiddenTransactionsView({
               <tr>
                 <th>Date</th>
                 <th>Merchant</th>
-                <th>Reason Hidden</th>
+                <th>Reason / Refund Status</th>
                 <th>Card / Source</th>
                 <th>Pikmin Squad</th>
                 <th>Amount</th>
@@ -337,14 +410,15 @@ export function HiddenTransactionsView({
                 <tr>
                   <td colSpan={7} style={{ textAlign: 'center', padding: 30, color: 'var(--text-muted)' }}>
                     {items.length === 0
-                      ? 'No hidden transactions yet. Any purchase you hide (or any auto-filtered transfer/payment) will show up right here!'
+                      ? 'No hidden or refunded transactions yet. Any purchase you mark as Will Be Refunded, Refunded, or Hidden will show up right here!'
                       : 'No hidden transactions match your current filter.'}
                   </td>
                 </tr>
               ) : (
                 visibleItems.map((tx) => {
                   const cat = PIKMIN_CATEGORIES[tx.category];
-                  const badge = formatReasonBadge(tx.exclude_reason);
+                  const reason = getNormalizedReason(tx);
+                  const badge = formatReasonBadge(reason);
                   const isBusy = busyId === tx.id;
 
                   return (
@@ -409,6 +483,17 @@ export function HiddenTransactionsView({
                       </td>
                       <td>
                         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          {reason === 'pending_refund' && (
+                            <button
+                              type="button"
+                              className="mini-action-btn refund-done-btn"
+                              disabled={isBusy}
+                              style={{ padding: '4px 10px', fontSize: '0.74rem' }}
+                              onClick={() => handleMarkRefunded(tx)}
+                            >
+                              ✓ Mark Refunded
+                            </button>
+                          )}
                           <button
                             type="button"
                             className="k-btn k-btn-cyan"

@@ -9,6 +9,7 @@ import type {
   MonthlyInsightsResponse,
   PikminCategory,
   PlaidStatusResponse,
+  RefundStatus,
   Transaction,
 } from './types';
 
@@ -83,6 +84,7 @@ export const api = {
     cardType: 'credit' | 'debit' | 'cash';
     accountLabel?: string;
     notes?: string;
+    refundStatus?: RefundStatus;
   }) =>
     request<Transaction>('/api/transactions', {
       method: 'POST',
@@ -99,6 +101,7 @@ export const api = {
       date: string;
       notes: string;
       is_excluded: boolean;
+      refund_status: RefundStatus;
     }>
   ) =>
     request<Transaction>(`/api/transactions/${encodeURIComponent(id)}`, {

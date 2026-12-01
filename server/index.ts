@@ -86,6 +86,7 @@ interface TxRow {
   dedupe_hash: string;
   is_excluded: number;
   exclude_reason: string | null;
+  refund_status?: 'none' | 'pending_refund' | 'refunded';
   notes: string;
   created_at: string;
 }
@@ -398,6 +399,7 @@ app.get('/api/day/:date', async (req, res) => {
     ...r,
     amount: Number(r.amount),
     is_excluded: Number(r.is_excluded),
+    refund_status: r.refund_status || 'none',
   }));
 
   const purchases = allDayRows.filter((t) => t.is_excluded === 0);
@@ -602,7 +604,8 @@ app.put('/api/day/:date/note', async (req, res) => {
 
 // Manual quick-add purchase
 app.post('/api/transactions', async (req, res) => {
-  const { date, merchant, amount, category, cardType, accountLabel, notes } = req.body ?? {};
+  const { date, merchant, amount, category, cardType, accountLabel, notes, refundStatus } =
+    req.body ?? {};
   if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
     res.status(400).json({ error: 'Valid YYYY-MM-DD date is required.' });
     return;
@@ -642,6 +645,11 @@ app.post('/api/transactions', async (req, res) => {
           ? 'Cash / Pokos'
           : 'Manual Credit Card';
 
+  const validRefundStatuses = ['none', 'pending_refund', 'refunded'] as const;
+  const finalRefundStatus = validRefundStatuses.includes(refundStatus) ? refundStatus : 'none';
+  const isExcluded = finalRefundStatus !== 'none' ? 1 : 0;
+  const excludeReason = finalRefundStatus !== 'none' ? finalRefundStatus : null;
+
   const id = `tx_${crypto.randomUUID().slice(0, 12)}`;
   const now = new Date().toISOString();
   const roundedAmount = Math.round(parsedAmount * 100) / 100;
@@ -652,8 +660,8 @@ app.post('/api/transactions', async (req, res) => {
     `INSERT INTO transactions (
       id, account_id, account_label, card_type, date, merchant, raw_description,
       amount, category, fruit_alias, source, external_id, dedupe_hash,
-      is_excluded, exclude_reason, notes, created_at
-    ) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', NULL, ?, 0, NULL, ?, ?)`,
+      is_excluded, exclude_reason, refund_status, notes, created_at
+    ) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', NULL, ?, ?, ?, ?, ?, ?)`,
     [
       id,
       finalLabel,
@@ -665,6 +673,9 @@ app.post('/api/transactions', async (req, res) => {
       finalCategory,
       fruitAlias,
       dedupeHash,
+      isExcluded,
+      excludeReason,
+      finalRefundStatus,
       typeof notes === 'string' ? notes.slice(0, 300) : '',
       now,
     ]
@@ -683,6 +694,7 @@ app.get('/api/transactions/hidden', async (req, res) => {
     ...r,
     amount: Number(r.amount),
     is_excluded: Number(r.is_excluded),
+    refund_status: r.refund_status || 'none',
   }));
 
   const monthFilter =
@@ -716,7 +728,7 @@ app.get('/api/insights/monthly', async (req, res) => {
   }
 });
 
-// Edit a transaction
+// Edit a transaction (including refund_status: 'none' | 'pending_refund' | 'refunded')
 app.patch('/api/transactions/:id', async (req, res) => {
   const { id } = req.params;
   const existing = await db.get<TxRow>('SELECT * FROM transactions WHERE id = ?', [id]);
@@ -734,6 +746,8 @@ app.patch('/api/transactions/:id', async (req, res) => {
     'bills',
     'leisure',
   ];
+  const validRefundStatuses = ['none', 'pending_refund', 'refunded'] as const;
+
   const nextMerchant =
     typeof req.body?.merchant === 'string' && req.body.merchant.trim()
       ? req.body.merchant.trim().slice(0, 80)
@@ -751,18 +765,34 @@ app.patch('/api/transactions/:id', async (req, res) => {
       : existing.date;
   const nextNotes =
     typeof req.body?.notes === 'string' ? req.body.notes.slice(0, 300) : existing.notes;
-  const nextExcluded =
-    req.body?.is_excluded !== undefined
-      ? req.body.is_excluded
-        ? 1
-        : 0
-      : Number(existing.is_excluded);
-  const nextReason =
-    req.body?.is_excluded !== undefined
-      ? nextExcluded
-        ? existing.exclude_reason || 'manual'
-        : null
-      : existing.exclude_reason;
+
+  let nextRefundStatus: 'none' | 'pending_refund' | 'refunded' =
+    existing.refund_status && validRefundStatuses.includes(existing.refund_status)
+      ? existing.refund_status
+      : 'none';
+  let nextExcluded = Number(existing.is_excluded);
+  let nextReason = existing.exclude_reason;
+
+  if (req.body?.refund_status !== undefined && validRefundStatuses.includes(req.body.refund_status)) {
+    nextRefundStatus = req.body.refund_status;
+    if (nextRefundStatus === 'pending_refund' || nextRefundStatus === 'refunded') {
+      nextExcluded = 1;
+      nextReason = nextRefundStatus;
+    } else {
+      // Clearing refund status restores the purchase back into daily spend
+      nextExcluded = 0;
+      nextReason = null;
+    }
+  } else if (req.body?.is_excluded !== undefined) {
+    nextExcluded = req.body.is_excluded ? 1 : 0;
+    if (nextExcluded === 0) {
+      nextReason = null;
+      nextRefundStatus = 'none';
+    } else {
+      nextReason = existing.exclude_reason || 'manual';
+    }
+  }
+
   const nextFruitAlias =
     nextCategory !== existing.category
       ? pickFruitAlias(nextCategory, `${nextMerchant}:${id}`)
@@ -771,7 +801,7 @@ app.patch('/api/transactions/:id', async (req, res) => {
   await db.run(
     `UPDATE transactions
      SET merchant = ?, amount = ?, category = ?, fruit_alias = ?, date = ?,
-         notes = ?, is_excluded = ?, exclude_reason = ?
+         notes = ?, is_excluded = ?, exclude_reason = ?, refund_status = ?
      WHERE id = ?`,
     [
       nextMerchant,
@@ -782,6 +812,7 @@ app.patch('/api/transactions/:id', async (req, res) => {
       nextNotes,
       nextExcluded,
       nextReason,
+      nextRefundStatus,
       id,
     ]
   );

@@ -1,5 +1,5 @@
 import { PIKMIN_CATEGORIES, formatMoney } from '../types';
-import type { Transaction } from '../types';
+import type { RefundStatus, Transaction } from '../types';
 import { FruitSpecimenIcon } from './PikminIcons';
 
 interface PurchaseFruitCardProps {
@@ -8,6 +8,7 @@ interface PurchaseFruitCardProps {
   isLatest: boolean;
   onEdit: (tx: Transaction) => void;
   onToggleExclude: (tx: Transaction) => void;
+  onSetRefundStatus: (tx: Transaction, status: RefundStatus) => void;
 }
 
 export function PurchaseFruitCard({
@@ -16,6 +17,7 @@ export function PurchaseFruitCard({
   isLatest,
   onEdit,
   onToggleExclude,
+  onSetRefundStatus,
 }: PurchaseFruitCardProps) {
   const catMeta = PIKMIN_CATEGORIES[tx.category];
 
@@ -54,6 +56,22 @@ export function PurchaseFruitCard({
       <div className="specimen-right">
         <span className="specimen-price">{formatMoney(tx.amount)}</span>
         <div className="specimen-mini-actions">
+          <button
+            type="button"
+            className="mini-action-btn refund-pending-btn"
+            onClick={() => onSetRefundStatus(tx, 'pending_refund')}
+            title="Mark as Will Be Refunded (excludes from spend until restored)"
+          >
+            ⏳ Will Refund
+          </button>
+          <button
+            type="button"
+            className="mini-action-btn refund-done-btn"
+            onClick={() => onSetRefundStatus(tx, 'refunded')}
+            title="Mark as Has Been Refunded (excludes from spend)"
+          >
+            ↩ Refunded
+          </button>
           <button
             type="button"
             className="mini-action-btn"

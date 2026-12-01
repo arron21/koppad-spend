@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { CATEGORY_LIST, PIKMIN_CATEGORIES, formatMoney } from '../types';
-import type { DayReportResponse, PikminCategory, Transaction } from '../types';
+import type { DayReportResponse, PikminCategory, RefundStatus, Transaction } from '../types';
 import { PikminSproutIcon } from './PikminIcons';
 
 interface LedgerManagerProps {
@@ -14,7 +14,18 @@ interface LedgerManagerProps {
   }) => Promise<void>;
   onEditTx: (tx: Transaction) => void;
   onToggleExclude: (tx: Transaction) => Promise<void>;
+  onSetRefundStatus: (tx: Transaction, status: RefundStatus) => Promise<void>;
   onDeleteTx: (tx: Transaction) => Promise<void>;
+}
+
+function getEffectiveRefundStatus(tx: Transaction): RefundStatus {
+  if (tx.refund_status === 'pending_refund' || tx.exclude_reason === 'pending_refund') {
+    return 'pending_refund';
+  }
+  if (tx.refund_status === 'refunded' || tx.exclude_reason === 'refunded') {
+    return 'refunded';
+  }
+  return 'none';
 }
 
 export function LedgerManager({
@@ -22,6 +33,7 @@ export function LedgerManager({
   onQuickAdd,
   onEditTx,
   onToggleExclude,
+  onSetRefundStatus,
   onDeleteTx,
 }: LedgerManagerProps) {
   const [merchant, setMerchant] = useState('');
@@ -148,7 +160,7 @@ export function LedgerManager({
             <h2 className="k-panel-title">Day {report.dayOfMonth} Complete Transaction Ledger</h2>
             <div className="k-panel-meta">
               {report.purchases.length} counted purchases ({formatMoney(report.summary.dayTotal)}) ·{' '}
-              {report.excluded.length} hidden/filtered items
+              {report.excluded.length} hidden/refunded/filtered items
             </div>
           </div>
 
@@ -172,7 +184,7 @@ export function LedgerManager({
                 checked={showHidden}
                 onChange={(e) => setShowHidden(e.target.checked)}
               />
-              Show filtered transfers/payments
+              Show hidden / refunded / filtered
             </label>
           </div>
         </div>
@@ -186,11 +198,12 @@ export function LedgerManager({
           ) : (
             filtered.map((tx) => {
               const cat = PIKMIN_CATEGORIES[tx.category];
+              const refundStatus = getEffectiveRefundStatus(tx);
               return (
                 <div
                   key={tx.id}
                   className="mobile-tx-card"
-                  style={{ opacity: tx.is_excluded ? 0.65 : 1 }}
+                  style={{ opacity: tx.is_excluded ? 0.72 : 1 }}
                 >
                   <div className="mobile-tx-top">
                     <div className="mobile-tx-title-group">
@@ -212,14 +225,49 @@ export function LedgerManager({
                       <span className={`card-chip ${tx.card_type}`}>
                         {tx.card_type} · {tx.account_label}
                       </span>
-                      {tx.is_excluded ? (
+                      {refundStatus === 'pending_refund' ? (
+                        <span className="refund-status-pill pending_refund">
+                          ⏳ Will Be Refunded
+                        </span>
+                      ) : refundStatus === 'refunded' ? (
+                        <span className="refund-status-pill refunded">
+                          ↩ Refunded
+                        </span>
+                      ) : tx.is_excluded ? (
                         <span style={{ fontSize: '0.72rem', color: 'var(--sunset-gold)', fontWeight: 700 }}>
                           Filtered ({tx.exclude_reason || 'manual'})
                         </span>
                       ) : null}
                     </div>
 
-                    <div className="mobile-tx-actions">
+                    <div className="mobile-tx-actions" style={{ flexWrap: 'wrap' }}>
+                      {!tx.is_excluded && (
+                        <>
+                          <button
+                            type="button"
+                            className="mini-action-btn refund-pending-btn"
+                            onClick={() => onSetRefundStatus(tx, 'pending_refund')}
+                          >
+                            ⏳ Will Refund
+                          </button>
+                          <button
+                            type="button"
+                            className="mini-action-btn refund-done-btn"
+                            onClick={() => onSetRefundStatus(tx, 'refunded')}
+                          >
+                            ↩ Refunded
+                          </button>
+                        </>
+                      )}
+                      {refundStatus === 'pending_refund' && (
+                        <button
+                          type="button"
+                          className="mini-action-btn refund-done-btn"
+                          onClick={() => onSetRefundStatus(tx, 'refunded')}
+                        >
+                          ✓ Mark Refunded
+                        </button>
+                      )}
                       <button type="button" className="mini-action-btn" onClick={() => onEditTx(tx)}>
                         Edit
                       </button>
@@ -265,8 +313,9 @@ export function LedgerManager({
               ) : (
                 filtered.map((tx) => {
                   const cat = PIKMIN_CATEGORIES[tx.category];
+                  const refundStatus = getEffectiveRefundStatus(tx);
                   return (
-                    <tr key={tx.id} style={{ opacity: tx.is_excluded ? 0.58 : 1 }}>
+                    <tr key={tx.id} style={{ opacity: tx.is_excluded ? 0.68 : 1 }}>
                       <td>
                         <div style={{ fontWeight: 700 }}>{tx.merchant}</div>
                         <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
@@ -289,12 +338,52 @@ export function LedgerManager({
                         {formatMoney(tx.amount)}
                       </td>
                       <td style={{ fontSize: '0.76rem' }}>
-                        {tx.is_excluded
-                          ? `Filtered (${tx.exclude_reason || 'manual'})`
-                          : 'Counted'}
+                        {refundStatus === 'pending_refund' ? (
+                          <span className="refund-status-pill pending_refund">
+                            ⏳ Will Be Refunded
+                          </span>
+                        ) : refundStatus === 'refunded' ? (
+                          <span className="refund-status-pill refunded">
+                            ↩ Refunded
+                          </span>
+                        ) : tx.is_excluded ? (
+                          `Filtered (${tx.exclude_reason || 'manual'})`
+                        ) : (
+                          'Counted'
+                        )}
                       </td>
                       <td>
-                        <div style={{ display: 'flex', gap: 6 }}>
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          {!tx.is_excluded && (
+                            <>
+                              <button
+                                type="button"
+                                className="mini-action-btn refund-pending-btn"
+                                onClick={() => onSetRefundStatus(tx, 'pending_refund')}
+                                title="Mark as Will Be Refunded"
+                              >
+                                ⏳ Will Refund
+                              </button>
+                              <button
+                                type="button"
+                                className="mini-action-btn refund-done-btn"
+                                onClick={() => onSetRefundStatus(tx, 'refunded')}
+                                title="Mark as Has Been Refunded"
+                              >
+                                ↩ Refunded
+                              </button>
+                            </>
+                          )}
+                          {refundStatus === 'pending_refund' && (
+                            <button
+                              type="button"
+                              className="mini-action-btn refund-done-btn"
+                              onClick={() => onSetRefundStatus(tx, 'refunded')}
+                              title="Confirm refund arrived"
+                            >
+                              ✓ Mark Refunded
+                            </button>
+                          )}
                           <button type="button" className="mini-action-btn" onClick={() => onEditTx(tx)}>
                             Edit
                           </button>
