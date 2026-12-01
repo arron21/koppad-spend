@@ -147,7 +147,10 @@ const CATEGORY_LABELS: Record<PikminCategory, string> = {
   leisure: 'Fun & Travel',
 };
 
-export async function buildMonthlyInsights(targetMonth?: string): Promise<MonthlyInsightsReport> {
+export async function buildMonthlyInsights(
+  userId: string,
+  targetMonth?: string
+): Promise<MonthlyInsightsReport> {
   const today = getTodayIso();
   const month =
     targetMonth && /^\d{4}-\d{2}$/.test(targetMonth) ? targetMonth : today.slice(0, 7);
@@ -164,8 +167,8 @@ export async function buildMonthlyInsights(targetMonth?: string): Promise<Monthl
   const rangeEnd = `${month}-${String(daysInMonth).padStart(2, '0')}`;
 
   const rawRows = await db.all<TxItem>(
-    'SELECT * FROM transactions WHERE is_excluded = 0 AND date >= ? AND date <= ?',
-    [rangeStart, rangeEnd]
+    'SELECT * FROM transactions WHERE user_id = ? AND is_excluded = 0 AND date >= ? AND date <= ?',
+    [userId, rangeStart, rangeEnd]
   );
 
   const rows: TxItem[] = rawRows.map((r) => ({
@@ -173,7 +176,7 @@ export async function buildMonthlyInsights(targetMonth?: string): Promise<Monthl
     amount: Number(r.amount),
   }));
 
-  const settings = await getSettings();
+  const settings = await getSettings(userId);
   const monthlyBudget = settings.monthlyBudget;
   const dailyTarget = round2(settings.dailyTargetOverride ?? monthlyBudget / daysInMonth);
 

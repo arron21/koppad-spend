@@ -11,6 +11,7 @@ import { PurchaseFruitCard } from './PurchaseFruitCard';
 interface DayEndSequenceProps {
   report: DayReportResponse;
   replayToken: number;
+  hasLinkedCards?: boolean;
   onSelectDate: (date: string) => void;
   onSaveNote: (date: string, note: string) => Promise<void>;
   onEditTx: (tx: Transaction) => void;
@@ -18,6 +19,7 @@ interface DayEndSequenceProps {
   onSetRefundStatus: (tx: Transaction, status: RefundStatus) => Promise<void>;
   onOpenQuickAdd: () => void;
   onOpenHiddenTab?: () => void;
+  onOpenCardsTab?: () => void;
 }
 
 type SequencePhase = 'intro' | 'tallying' | 'complete';
@@ -36,6 +38,7 @@ function formatReadableDate(iso: string): string {
 export function DayEndSequence({
   report,
   replayToken,
+  hasLinkedCards = true,
   onSelectDate,
   onSaveNote,
   onEditTx,
@@ -43,6 +46,7 @@ export function DayEndSequence({
   onSetRefundStatus,
   onOpenQuickAdd,
   onOpenHiddenTab,
+  onOpenCardsTab,
 }: DayEndSequenceProps) {
   const [phase, setPhase] = useState<SequencePhase>('intro');
   const [revealedCount, setRevealedCount] = useState(0);
@@ -258,13 +262,22 @@ export function DayEndSequence({
           {totalPurchases === 0 ? (
             <div className="empty-day-state">
               <DrakeEmblemIcon size={38} />
-              <h3>Zero Purchases Today!</h3>
+              <h3>{hasLinkedCards ? 'Zero Purchases Today!' : 'Welcome Aboard, Captain!'}</h3>
               <p>
-                No credit or debit card charges were logged on {report.date}. Your budget juice bottles stay completely untouched!
+                {hasLinkedCards
+                  ? `No credit or debit card charges were logged on ${report.date}. Your budget juice bottles stay completely untouched!`
+                  : 'Connect your credit or debit cards via Plaid (or log a manual purchase) to start tracking your daily Budget Juice rations.'}
               </p>
-              <button type="button" className="k-btn k-btn-cyan" onClick={onOpenQuickAdd}>
-                + Log a Purchase for Day {report.dayOfMonth}
-              </button>
+              <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
+                {!hasLinkedCards && onOpenCardsTab && (
+                  <button type="button" className="k-btn k-btn-primary" onClick={onOpenCardsTab}>
+                    💳 Connect Your Plaid Cards
+                  </button>
+                )}
+                <button type="button" className="k-btn k-btn-cyan" onClick={onOpenQuickAdd}>
+                  + Log a Purchase for Day {report.dayOfMonth}
+                </button>
+              </div>
             </div>
           ) : (
             <div className="specimen-list">

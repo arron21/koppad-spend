@@ -7,16 +7,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  authenticateUser,
   checkLoginRateLimit,
   clearFailedLogin,
   clearSessionCookie,
-  createSessionToken,
+  createUserSessionToken,
+  getAuthenticatedUser,
+  hasAnyRegisteredUsers,
   isAuthEnabled,
-  isRequestAuthenticated,
   recordFailedLogin,
+  registerUser,
   requireAuthMiddleware,
   setSessionCookie,
-  verifyPassword,
 } from './auth.ts';
 import { db, ensureDatabaseReady, getSettings, updateSettings } from './db.ts';
 import { classifyTransaction, makeDedupeHash, pickFruitAlias } from './categorizer.ts';
@@ -38,7 +40,7 @@ import {
   savePushSubscription,
   sendSunsetSpendingNotification,
 } from './pushService.ts';
-import { clearAllTransactionsAndAccounts, seedDemoData } from './seed.ts';
+import { clearUserTransactionsAndAccounts, seedDemoDataForUser } from './seed.ts';
 import { buildMonthlyInsights } from './insightsService.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -53,11 +55,10 @@ const upload = multer({
 app.use(cors({ origin: true, credentials: true }));
 app.use(express.json({ limit: '10mb' }));
 
-// Ensure database schema & initial seed are ready before handling API calls
+// Ensure database schema is ready before handling API calls
 app.use('/api', async (_req, res, next) => {
   try {
     await ensureDatabaseReady(async () => {
-      await seedDemoData(false);
       if (!process.env.VERCEL) {
         await rescheduleAutoSync();
       }
@@ -72,6 +73,7 @@ app.use('/api', async (_req, res, next) => {
 
 interface TxRow {
   id: string;
+  user_id?: string;
   account_id: string | null;
   account_label: string;
   card_type: 'credit' | 'debit' | 'cash';
@@ -105,6 +107,14 @@ function shiftDate(isoDate: string, deltaDays: number): string {
   const dt = new Date(y, m - 1, d);
   dt.setDate(dt.getDate() + deltaDays);
   return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+}
+
+function getClientIp(req: express.Request): string {
+  return (
+    (typeof req.headers['x-forwarded-for'] === 'string'
+      ? req.headers['x-forwarded-for'].split(',')[0].trim()
+      : req.socket.remoteAddress) || 'unknown'
+  );
 }
 
 function generateCaptainDebrief(params: {
@@ -216,6 +226,7 @@ app.get('/api/health', async (req, res) => {
 
 app.post('/api/plaid/webhook', async (req, res) => {
   const code = req.body?.webhook_code;
+  const itemId = typeof req.body?.item_id === 'string' ? req.body.item_id : undefined;
   if (
     code === 'SYNC_UPDATES_AVAILABLE' ||
     code === 'DEFAULT_UPDATE' ||
@@ -223,7 +234,11 @@ app.post('/api/plaid/webhook', async (req, res) => {
     code === 'HISTORICAL_UPDATE'
   ) {
     try {
-      await syncAllAccounts({ simulateMockPurchase: false, triggerSource: 'plaid_webhook' });
+      await syncAllAccounts({
+        itemId,
+        simulateMockPurchase: false,
+        triggerSource: 'plaid_webhook',
+      });
     } catch {
       // Acknowledge webhook cleanly even if transient sync error occurs
     }
@@ -231,20 +246,55 @@ app.post('/api/plaid/webhook', async (req, res) => {
   res.json({ received: true });
 });
 
-app.get('/api/auth/status', (req, res) => {
-  res.json({
-    authEnabled: isAuthEnabled(),
-    authenticated: isRequestAuthenticated(req),
-    dbBackend: db.backend,
-  });
+app.get('/api/auth/status', async (req, res) => {
+  try {
+    const [user, hasAnyUsers] = await Promise.all([
+      getAuthenticatedUser(req),
+      hasAnyRegisteredUsers(),
+    ]);
+    res.json({
+      authEnabled: true,
+      authenticated: Boolean(user),
+      hasAnyUsers,
+      user,
+      dbBackend: db.backend,
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Unable to check authentication status',
+    });
+  }
 });
 
-app.post('/api/auth/login', (req, res) => {
-  const ip =
-    (typeof req.headers['x-forwarded-for'] === 'string'
-      ? req.headers['x-forwarded-for'].split(',')[0].trim()
-      : req.socket.remoteAddress) || 'unknown';
+app.post('/api/auth/register', async (req, res) => {
+  const ip = getClientIp(req);
+  const limit = checkLoginRateLimit(ip);
+  if (!limit.allowed) {
+    res.status(429).json({
+      error: `Too many attempts. Try again in ${limit.retryAfterSec}s.`,
+    });
+    return;
+  }
 
+  try {
+    const email = typeof req.body?.email === 'string' ? req.body.email : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    const displayName =
+      typeof req.body?.displayName === 'string' ? req.body.displayName : undefined;
+
+    const user = await registerUser({ email, password, displayName });
+    clearFailedLogin(ip);
+    const token = createUserSessionToken(user);
+    setSessionCookie(res, token);
+    res.status(201).json({ ok: true, authenticated: true, user });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Unable to create account';
+    res.status(msg.includes('already exists') ? 409 : 400).json({ error: msg });
+  }
+});
+
+app.post('/api/auth/login', async (req, res) => {
+  const ip = getClientIp(req);
   const limit = checkLoginRateLimit(ip);
   if (!limit.allowed) {
     res.status(429).json({
@@ -253,25 +303,34 @@ app.post('/api/auth/login', (req, res) => {
     return;
   }
 
-  const password = typeof req.body?.password === 'string' ? req.body.password : '';
-  if (!verifyPassword(password)) {
-    recordFailedLogin(ip);
-    res.status(401).json({ error: 'Invalid KopPad security passcode.' });
-    return;
-  }
+  try {
+    const email = typeof req.body?.email === 'string' ? req.body.email : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
 
-  clearFailedLogin(ip);
-  const token = createSessionToken();
-  setSessionCookie(res, token);
-  res.json({ ok: true, authenticated: true });
+    const user = await authenticateUser({ email, password });
+    if (!user) {
+      recordFailedLogin(ip);
+      res.status(401).json({ error: 'Invalid email or password.' });
+      return;
+    }
+
+    clearFailedLogin(ip);
+    const token = createUserSessionToken(user);
+    setSessionCookie(res, token);
+    res.json({ ok: true, authenticated: true, user });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Sign-in failed',
+    });
+  }
 });
 
 app.post('/api/auth/logout', (_req, res) => {
   clearSessionCookie(res);
-  res.json({ ok: true, authenticated: false });
+  res.json({ ok: true, authenticated: false, user: null });
 });
 
-// Vercel Cron endpoint for scheduled Sunset Sync (authenticates via CRON_SECRET)
+// Vercel Cron endpoint for scheduled Sunset Sync across all users
 app.get('/api/cron/sunset-sync', async (req, res) => {
   const secret = process.env.CRON_SECRET?.trim();
   const isVercelCronHeader = req.headers['x-vercel-cron'] === '1';
@@ -280,9 +339,12 @@ app.get('/api/cron/sunset-sync', async (req, res) => {
       res.status(401).json({ error: 'Unauthorized cron trigger' });
       return;
     }
-  } else if (isAuthEnabled() && !isVercelCronHeader && !isRequestAuthenticated(req)) {
-    res.status(401).json({ error: 'Unauthorized cron trigger' });
-    return;
+  } else if (!isVercelCronHeader) {
+    const user = await getAuthenticatedUser(req);
+    if (!user) {
+      res.status(401).json({ error: 'Unauthorized cron trigger' });
+      return;
+    }
   }
 
   try {
@@ -303,12 +365,13 @@ app.get('/api/cron/sunset-sync', async (req, res) => {
 });
 
 // ======================================================
-// PROTECTED KOPPAD API ROUTES
+// PROTECTED KOPPAD API ROUTES (Scoped per req.user!)
 // ======================================================
 app.use('/api', requireAuthMiddleware);
 
 // List days with spending summaries for a given month (YYYY-MM)
 app.get('/api/days', async (req, res) => {
+  const userId = req.user!.id;
   const today = getTodayIso();
   const monthParam =
     typeof req.query.month === 'string' && /^\d{4}-\d{2}$/.test(req.query.month)
@@ -329,24 +392,24 @@ app.get('/api/days', async (req, res) => {
             COUNT(*) as "purchaseCount",
             SUM(amount) as "totalSpent"
      FROM transactions
-     WHERE date >= ? AND date <= ? AND is_excluded = 0
+     WHERE user_id = ? AND date >= ? AND date <= ? AND is_excluded = 0
      GROUP BY date
      ORDER BY date ASC`,
-    [startDate, endDate]
+    [userId, startDate, endDate]
   );
 
   const hiddenRows = await db.all<{ date: string; hiddenCount: number | string }>(
     `SELECT date, COUNT(*) as "hiddenCount"
      FROM transactions
-     WHERE date >= ? AND date <= ? AND is_excluded = 1
+     WHERE user_id = ? AND date >= ? AND date <= ? AND is_excluded = 1
      GROUP BY date`,
-    [startDate, endDate]
+    [userId, startDate, endDate]
   );
 
   const hiddenMap = new Map(hiddenRows.map((r) => [r.date, Number(r.hiddenCount)]));
   const spentMap = new Map(rows.map((r) => [r.date, r]));
 
-  const settings = await getSettings();
+  const settings = await getSettings(userId);
   const dailyTarget = settings.dailyTargetOverride ?? settings.monthlyBudget / daysInMonth;
 
   const days = [];
@@ -380,6 +443,7 @@ app.get('/api/days', async (req, res) => {
 
 // Full Pikmin 3 Day-End Report for a specific date
 app.get('/api/day/:date', async (req, res) => {
+  const userId = req.user!.id;
   const { date } = req.params;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
     res.status(400).json({ error: 'Invalid date format. Expected YYYY-MM-DD.' });
@@ -392,8 +456,8 @@ app.get('/api/day/:date', async (req, res) => {
   const monthStart = `${monthPrefix}-01`;
 
   const rawRows = await db.all<TxRow>(
-    `SELECT * FROM transactions WHERE date = ? ORDER BY created_at ASC, id ASC`,
-    [date]
+    `SELECT * FROM transactions WHERE user_id = ? AND date = ? ORDER BY created_at ASC, id ASC`,
+    [userId, date]
   );
   const allDayRows = rawRows.map((r) => ({
     ...r,
@@ -441,12 +505,12 @@ app.get('/api/day/:date', async (req, res) => {
   const monthSumRow = await db.get<{ total: number | string }>(
     `SELECT COALESCE(SUM(amount), 0) as total
      FROM transactions
-     WHERE date >= ? AND date <= ? AND is_excluded = 0`,
-    [monthStart, date]
+     WHERE user_id = ? AND date >= ? AND date <= ? AND is_excluded = 0`,
+    [userId, monthStart, date]
   );
   const monthSpentToDate = Math.round(Number(monthSumRow?.total ?? 0) * 100) / 100;
 
-  const settings = await getSettings();
+  const settings = await getSettings(userId);
   const dailyTarget =
     Math.round((settings.dailyTargetOverride ?? settings.monthlyBudget / daysInMonth) * 100) / 100;
   const monthRemainingDollars = Math.max(
@@ -479,10 +543,10 @@ app.get('/api/day/:date', async (req, res) => {
   }>(
     `SELECT date, category, SUM(amount) as total
      FROM transactions
-     WHERE date >= ? AND date <= ? AND is_excluded = 0
+     WHERE user_id = ? AND date >= ? AND date <= ? AND is_excluded = 0
      GROUP BY date, category
      ORDER BY date ASC`,
-    [trendStart, date]
+    [userId, trendStart, date]
   );
 
   const trendByDate = new Map<
@@ -527,8 +591,8 @@ app.get('/api/day/:date', async (req, res) => {
   }
 
   const noteRow = await db.get<{ note: string; updated_at: string }>(
-    'SELECT note, updated_at FROM daily_notes WHERE date = ?',
-    [date]
+    'SELECT note, updated_at FROM user_daily_notes WHERE user_id = ? AND date = ?',
+    [userId, date]
   );
 
   const debrief = generateCaptainDebrief({
@@ -587,6 +651,7 @@ app.get('/api/day/:date', async (req, res) => {
 
 // Save daily Captain's note
 app.put('/api/day/:date/note', async (req, res) => {
+  const userId = req.user!.id;
   const { date } = req.params;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
     res.status(400).json({ error: 'Invalid date' });
@@ -595,15 +660,16 @@ app.put('/api/day/:date/note', async (req, res) => {
   const note = typeof req.body?.note === 'string' ? req.body.note.slice(0, 1000) : '';
   const now = new Date().toISOString();
   await db.run(
-    `INSERT INTO daily_notes (date, note, updated_at) VALUES (?, ?, ?)
-     ON CONFLICT (date) DO UPDATE SET note = EXCLUDED.note, updated_at = EXCLUDED.updated_at`,
-    [date, note, now]
+    `INSERT INTO user_daily_notes (user_id, date, note, updated_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT (user_id, date) DO UPDATE SET note = EXCLUDED.note, updated_at = EXCLUDED.updated_at`,
+    [userId, date, note, now]
   );
   res.json({ date, note, updatedAt: now });
 });
 
 // Manual quick-add purchase
 app.post('/api/transactions', async (req, res) => {
+  const userId = req.user!.id;
   const { date, merchant, amount, category, cardType, accountLabel, notes, refundStatus } =
     req.body ?? {};
   if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
@@ -653,17 +719,18 @@ app.post('/api/transactions', async (req, res) => {
   const id = `tx_${crypto.randomUUID().slice(0, 12)}`;
   const now = new Date().toISOString();
   const roundedAmount = Math.round(parsedAmount * 100) / 100;
-  const dedupeHash = makeDedupeHash('manual', date, roundedAmount, cleanMerchant, id);
+  const dedupeHash = makeDedupeHash(`${userId}:manual`, date, roundedAmount, cleanMerchant, id);
   const fruitAlias = pickFruitAlias(finalCategory, `${cleanMerchant}:${id}`);
 
   await db.run(
     `INSERT INTO transactions (
-      id, account_id, account_label, card_type, date, merchant, raw_description,
+      id, user_id, account_id, account_label, card_type, date, merchant, raw_description,
       amount, category, fruit_alias, source, external_id, dedupe_hash,
       is_excluded, exclude_reason, refund_status, notes, created_at
-    ) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', NULL, ?, ?, ?, ?, ?, ?)`,
+    ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', NULL, ?, ?, ?, ?, ?, ?)`,
     [
       id,
+      userId,
       finalLabel,
       finalCardType,
       date,
@@ -681,14 +748,19 @@ app.post('/api/transactions', async (req, res) => {
     ]
   );
 
-  const created = await db.get('SELECT * FROM transactions WHERE id = ?', [id]);
+  const created = await db.get('SELECT * FROM transactions WHERE id = ? AND user_id = ?', [
+    id,
+    userId,
+  ]);
   res.status(201).json(created);
 });
 
-// List all hidden / excluded transactions across all dates
+// List all hidden / excluded transactions for the signed-in user
 app.get('/api/transactions/hidden', async (req, res) => {
+  const userId = req.user!.id;
   const rows = await db.all<TxRow>(
-    'SELECT * FROM transactions WHERE is_excluded = 1 ORDER BY date DESC, created_at DESC LIMIT 500'
+    'SELECT * FROM transactions WHERE user_id = ? AND is_excluded = 1 ORDER BY date DESC, created_at DESC LIMIT 500',
+    [userId]
   );
   const normalized = rows.map((r) => ({
     ...r,
@@ -715,11 +787,12 @@ app.get('/api/transactions/hidden', async (req, res) => {
 // Monthly Spending Trends & Smart Savings Advisor
 app.get('/api/insights/monthly', async (req, res) => {
   try {
+    const userId = req.user!.id;
     const monthParam =
       typeof req.query.month === 'string' && /^\d{4}-\d{2}$/.test(req.query.month)
         ? req.query.month
         : undefined;
-    const report = await buildMonthlyInsights(monthParam);
+    const report = await buildMonthlyInsights(userId, monthParam);
     res.json(report);
   } catch (err) {
     res.status(500).json({
@@ -730,8 +803,12 @@ app.get('/api/insights/monthly', async (req, res) => {
 
 // Edit a transaction (including refund_status: 'none' | 'pending_refund' | 'refunded')
 app.patch('/api/transactions/:id', async (req, res) => {
+  const userId = req.user!.id;
   const { id } = req.params;
-  const existing = await db.get<TxRow>('SELECT * FROM transactions WHERE id = ?', [id]);
+  const existing = await db.get<TxRow>(
+    'SELECT * FROM transactions WHERE id = ? AND user_id = ?',
+    [id, userId]
+  );
   if (!existing) {
     res.status(404).json({ error: 'Transaction not found' });
     return;
@@ -773,13 +850,15 @@ app.patch('/api/transactions/:id', async (req, res) => {
   let nextExcluded = Number(existing.is_excluded);
   let nextReason = existing.exclude_reason;
 
-  if (req.body?.refund_status !== undefined && validRefundStatuses.includes(req.body.refund_status)) {
+  if (
+    req.body?.refund_status !== undefined &&
+    validRefundStatuses.includes(req.body.refund_status)
+  ) {
     nextRefundStatus = req.body.refund_status;
     if (nextRefundStatus === 'pending_refund' || nextRefundStatus === 'refunded') {
       nextExcluded = 1;
       nextReason = nextRefundStatus;
     } else {
-      // Clearing refund status restores the purchase back into daily spend
       nextExcluded = 0;
       nextReason = null;
     }
@@ -802,7 +881,7 @@ app.patch('/api/transactions/:id', async (req, res) => {
     `UPDATE transactions
      SET merchant = ?, amount = ?, category = ?, fruit_alias = ?, date = ?,
          notes = ?, is_excluded = ?, exclude_reason = ?, refund_status = ?
-     WHERE id = ?`,
+     WHERE id = ? AND user_id = ?`,
     [
       nextMerchant,
       nextAmount,
@@ -814,16 +893,24 @@ app.patch('/api/transactions/:id', async (req, res) => {
       nextReason,
       nextRefundStatus,
       id,
+      userId,
     ]
   );
 
-  const updated = await db.get('SELECT * FROM transactions WHERE id = ?', [id]);
+  const updated = await db.get('SELECT * FROM transactions WHERE id = ? AND user_id = ?', [
+    id,
+    userId,
+  ]);
   res.json(updated);
 });
 
 // Delete a transaction
 app.delete('/api/transactions/:id', async (req, res) => {
-  const result = await db.run('DELETE FROM transactions WHERE id = ?', [req.params.id]);
+  const userId = req.user!.id;
+  const result = await db.run('DELETE FROM transactions WHERE id = ? AND user_id = ?', [
+    req.params.id,
+    userId,
+  ]);
   if (result.changes === 0) {
     res.status(404).json({ error: 'Transaction not found' });
     return;
@@ -834,6 +921,7 @@ app.delete('/api/transactions/:id', async (req, res) => {
 // CSV Preview
 app.post('/api/csv/preview', upload.single('file'), async (req, res) => {
   try {
+    const userId = req.user!.id;
     const csvText = req.file
       ? req.file.buffer.toString('utf8')
       : typeof req.body?.csvText === 'string'
@@ -852,7 +940,7 @@ app.post('/api/csv/preview', upload.single('file'), async (req, res) => {
         ? JSON.parse(req.body.mapping)
         : req.body?.mapping || undefined;
 
-    const preview = await previewCsv(csvText, accountLabel, mapping);
+    const preview = await previewCsv(userId, csvText, accountLabel, mapping);
     res.json(preview);
   } catch (err) {
     res.status(400).json({
@@ -864,6 +952,7 @@ app.post('/api/csv/preview', upload.single('file'), async (req, res) => {
 // CSV Import
 app.post('/api/csv/import', upload.single('file'), async (req, res) => {
   try {
+    const userId = req.user!.id;
     const csvText = req.file
       ? req.file.buffer.toString('utf8')
       : typeof req.body?.csvText === 'string'
@@ -885,7 +974,7 @@ app.post('/api/csv/import', upload.single('file'), async (req, res) => {
         ? JSON.parse(req.body.mapping)
         : req.body?.mapping || undefined;
 
-    const result = await importCsv(csvText, { accountLabel, cardType, mapping });
+    const result = await importCsv(userId, csvText, { accountLabel, cardType, mapping });
     res.json(result);
   } catch (err) {
     res.status(400).json({
@@ -894,13 +983,16 @@ app.post('/api/csv/import', upload.single('file'), async (req, res) => {
   }
 });
 
-// Accounts management
-app.get('/api/accounts', async (_req, res) => {
+// Accounts management (strictly per user)
+app.get('/api/accounts', async (req, res) => {
+  const userId = req.user!.id;
   const rows = await db.all<Record<string, unknown>>(
     `SELECT a.*,
-            (SELECT COUNT(*) FROM transactions t WHERE t.account_id = a.id AND t.is_excluded = 0) as tx_count
+            (SELECT COUNT(*) FROM transactions t WHERE t.account_id = a.id AND t.user_id = ? AND t.is_excluded = 0) as tx_count
      FROM accounts a
-     ORDER BY a.created_at DESC`
+     WHERE a.user_id = ?
+     ORDER BY a.created_at DESC`,
+    [userId, userId]
   );
   res.json(
     rows.map((r) => ({
@@ -911,12 +1003,13 @@ app.get('/api/accounts', async (_req, res) => {
 });
 
 app.delete('/api/accounts/:id', async (req, res) => {
+  const userId = req.user!.id;
   const { id } = req.params;
   const deleteTxs = req.query.deleteTransactions === 'true';
   if (deleteTxs) {
-    await db.run('DELETE FROM transactions WHERE account_id = ?', [id]);
+    await db.run('DELETE FROM transactions WHERE account_id = ? AND user_id = ?', [id, userId]);
   }
-  const result = await db.run('DELETE FROM accounts WHERE id = ?', [id]);
+  const result = await db.run('DELETE FROM accounts WHERE id = ? AND user_id = ?', [id, userId]);
   if (result.changes === 0) {
     res.status(404).json({ error: 'Account not found' });
     return;
@@ -924,9 +1017,13 @@ app.delete('/api/accounts/:id', async (req, res) => {
   res.json({ disconnected: true });
 });
 
-// Plaid & Local Sandbox Bank Sync endpoints
-app.get('/api/plaid/status', async (_req, res) => {
-  const [status, scheduler] = await Promise.all([getPlaidStatus(), getSchedulerStatus()]);
+// Plaid & Local Sandbox Bank Sync endpoints (each user links & syncs their own Plaid cards)
+app.get('/api/plaid/status', async (req, res) => {
+  const userId = req.user!.id;
+  const [status, scheduler] = await Promise.all([
+    getPlaidStatus(userId),
+    getSchedulerStatus(userId),
+  ]);
   res.json({
     ...status,
     scheduler,
@@ -935,9 +1032,9 @@ app.get('/api/plaid/status', async (_req, res) => {
 
 app.post('/api/plaid/link-token', async (req, res) => {
   try {
-    const origin =
-      typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
-    const result = await createPlaidLinkToken(origin);
+    const userId = req.user!.id;
+    const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
+    const result = await createPlaidLinkToken(userId, origin);
     res.json(result);
   } catch (err) {
     res.status(500).json({
@@ -948,9 +1045,10 @@ app.post('/api/plaid/link-token', async (req, res) => {
 
 app.post('/api/plaid/exchange', async (req, res) => {
   try {
+    const userId = req.user!.id;
     const { publicToken, institutionName, mockPresetId } = req.body ?? {};
     if (mockPresetId) {
-      const result = await linkMockAccount(String(mockPresetId));
+      const result = await linkMockAccount(userId, String(mockPresetId));
       res.json(result);
       return;
     }
@@ -958,7 +1056,11 @@ app.post('/api/plaid/exchange', async (req, res) => {
       res.status(400).json({ error: 'Either publicToken or mockPresetId is required.' });
       return;
     }
-    const result = await exchangeRealPlaidPublicToken(String(publicToken), institutionName);
+    const result = await exchangeRealPlaidPublicToken(
+      userId,
+      String(publicToken),
+      institutionName
+    );
     res.json(result);
   } catch (err) {
     res.status(500).json({
@@ -969,8 +1071,10 @@ app.post('/api/plaid/exchange', async (req, res) => {
 
 app.post('/api/plaid/sync', async (req, res) => {
   try {
+    const userId = req.user!.id;
     const simulateMockPurchase = Boolean(req.body?.simulateNewPurchase);
     const result = await syncAllAccounts({
+      userId,
       simulateMockPurchase,
       triggerSource: 'manual_sync',
     });
@@ -982,9 +1086,13 @@ app.post('/api/plaid/sync', async (req, res) => {
   }
 });
 
-// Settings & Sunset Sync scheduler
-app.get('/api/settings', async (_req, res) => {
-  const [settings, scheduler] = await Promise.all([getSettings(), getSchedulerStatus()]);
+// Settings & Sunset Sync scheduler (per user)
+app.get('/api/settings', async (req, res) => {
+  const userId = req.user!.id;
+  const [settings, scheduler] = await Promise.all([
+    getSettings(userId),
+    getSchedulerStatus(userId),
+  ]);
   res.json({
     ...settings,
     scheduler,
@@ -992,7 +1100,8 @@ app.get('/api/settings', async (_req, res) => {
 });
 
 app.put('/api/settings', async (req, res) => {
-  const updated = await updateSettings({
+  const userId = req.user!.id;
+  const updated = await updateSettings(userId, {
     monthlyBudget:
       req.body?.monthlyBudget !== undefined ? Number(req.body.monthlyBudget) : undefined,
     dailyTargetOverride:
@@ -1005,14 +1114,14 @@ app.put('/api/settings', async (req, res) => {
     sunsetSyncTime: req.body?.sunsetSyncTime,
     captainPersona: req.body?.captainPersona,
   });
-  const scheduler = await rescheduleAutoSync();
+  const scheduler = await rescheduleAutoSync(userId);
   res.json({ ...updated, scheduler });
 });
 
-// Web Push Daily Sunset Notifications
-app.get('/api/push/status', async (_req, res) => {
+// Web Push Daily Sunset Notifications (per user)
+app.get('/api/push/status', async (req, res) => {
   try {
-    const status = await getPushStatus();
+    const status = await getPushStatus(req.user!.id);
     res.json(status);
   } catch (err) {
     res.status(500).json({
@@ -1025,6 +1134,7 @@ app.post('/api/push/subscribe', async (req, res) => {
   try {
     const { subscription, timezone } = req.body ?? {};
     const result = await savePushSubscription(
+      req.user!.id,
       subscription,
       timezone,
       req.headers['user-agent']
@@ -1039,7 +1149,7 @@ app.post('/api/push/subscribe', async (req, res) => {
 
 app.post('/api/push/unsubscribe', async (req, res) => {
   try {
-    await removePushSubscription(String(req.body?.endpoint || ''));
+    await removePushSubscription(String(req.body?.endpoint || ''), req.user!.id);
     res.json({ ok: true });
   } catch (err) {
     res.status(400).json({
@@ -1048,9 +1158,12 @@ app.post('/api/push/unsubscribe', async (req, res) => {
   }
 });
 
-app.post('/api/push/test', async (_req, res) => {
+app.post('/api/push/test', async (req, res) => {
   try {
-    const result = await sendSunsetSpendingNotification({ isTest: true });
+    const result = await sendSunsetSpendingNotification({
+      userId: req.user!.id,
+      isTest: true,
+    });
     res.json({ ok: true, ...result });
   } catch (err) {
     res.status(500).json({
@@ -1059,14 +1172,15 @@ app.post('/api/push/test', async (_req, res) => {
   }
 });
 
-// Reset demo expedition data OR wipe all data cleanly for personal start
+// Reset demo expedition data OR clear all data strictly for the signed-in user
 app.post('/api/demo/reset', async (req, res) => {
+  const userId = req.user!.id;
   if (req.body?.clearOnly) {
-    await clearAllTransactionsAndAccounts();
+    await clearUserTransactionsAndAccounts(userId);
     res.json({ cleared: true, count: 0 });
     return;
   }
-  const result = await seedDemoData(true);
+  const result = await seedDemoDataForUser(userId);
   res.json(result);
 });
 
@@ -1082,7 +1196,6 @@ if (!process.env.VERCEL && process.env.NODE_ENV === 'production' && fs.existsSyn
 if (!process.env.VERCEL) {
   const PORT = Number(process.env.PORT) || 3001;
   ensureDatabaseReady(async () => {
-    await seedDemoData(false);
     await rescheduleAutoSync();
   })
     .then(() => {

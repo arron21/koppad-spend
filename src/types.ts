@@ -147,9 +147,18 @@ export interface PlaidStatusResponse {
   scheduler: SchedulerStatus;
 }
 
+export interface AuthUser {
+  id: string;
+  email: string;
+  displayName: string;
+  createdAt?: string;
+}
+
 export interface AuthStatusResponse {
   authEnabled: boolean;
   authenticated: boolean;
+  hasAnyUsers?: boolean;
+  user?: AuthUser | null;
   dbBackend: 'postgres' | 'sqlite' | 'ephemeral_json';
 }
 

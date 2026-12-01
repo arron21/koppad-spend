@@ -63,45 +63,30 @@ const DEMO_TRANSACTIONS: SeedTx[] = [
   { daysAgo: 9, card: 'credit', raw: 'PIZZERIA DELFINA', amount: 29.75, plaidCat: 'FOOD_AND_DRINK' },
 ];
 
-export async function seedDemoData(force = false): Promise<{ seeded: boolean; count: number }> {
-  if (!force) {
-    // Do not auto-seed fake mock cards if live Plaid credentials are configured for personal use,
-    // unless running locally without real Plaid credentials.
-    const hasRealPlaid = Boolean(
-      process.env.PLAID_CLIENT_ID?.trim() && process.env.PLAID_SECRET?.trim()
-    );
-    if (hasRealPlaid && db.backend === 'postgres') {
-      return { seeded: false, count: 0 };
-    }
+export async function clearUserTransactionsAndAccounts(userId: string): Promise<void> {
+  await db.run('DELETE FROM transactions WHERE user_id = ?', [userId]);
+  await db.run('DELETE FROM accounts WHERE user_id = ?', [userId]);
+  await db.run('DELETE FROM user_daily_notes WHERE user_id = ?', [userId]);
+  await db.run('DELETE FROM sync_logs WHERE user_id = ?', [userId]);
+}
 
-    const txCountRow = await db.get<{ c: number | string }>(
-      'SELECT COUNT(*) as c FROM transactions'
-    );
-    const acctCountRow = await db.get<{ c: number | string }>(
-      'SELECT COUNT(*) as c FROM accounts'
-    );
-    if (Number(txCountRow?.c ?? 0) > 0 || Number(acctCountRow?.c ?? 0) > 0) {
-      return { seeded: false, count: 0 };
-    }
-  } else {
-    await db.run('DELETE FROM transactions');
-    await db.run('DELETE FROM accounts');
-    await db.run('DELETE FROM daily_notes');
-    await db.run('DELETE FROM sync_logs');
-  }
+export async function seedDemoDataForUser(userId: string): Promise<{ seeded: boolean; count: number }> {
+  await clearUserTransactionsAndAccounts(userId);
 
   const now = new Date().toISOString();
-  const creditId = 'acc_demo_chase_4821';
-  const debitId = 'acc_demo_bofa_9042';
+  const shortUid = userId.slice(-8);
+  const creditId = `acc_demo_${shortUid}_chase`;
+  const debitId = `acc_demo_${shortUid}_bofa`;
 
   await db.run(
     `INSERT INTO accounts (
-      id, name, institution, mask, type, source, plaid_item_id, plaid_access_token,
+      id, user_id, name, institution, mask, type, source, plaid_item_id, plaid_access_token,
       plaid_account_id, sync_cursor, last_synced_at, created_at
-    ) VALUES (?, ?, ?, ?, ?, 'mock_plaid', ?, ?, ?, 'mock_cursor_seed', ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, 'mock_plaid', ?, ?, ?, 'mock_cursor_seed', ?, ?)
     ON CONFLICT (id) DO NOTHING`,
     [
       creditId,
+      userId,
       'Sapphire Reserve',
       'Chase',
       '4821',
@@ -116,12 +101,13 @@ export async function seedDemoData(force = false): Promise<{ seeded: boolean; co
 
   await db.run(
     `INSERT INTO accounts (
-      id, name, institution, mask, type, source, plaid_item_id, plaid_access_token,
+      id, user_id, name, institution, mask, type, source, plaid_item_id, plaid_access_token,
       plaid_account_id, sync_cursor, last_synced_at, created_at
-    ) VALUES (?, ?, ?, ?, ?, 'mock_plaid', ?, ?, ?, 'mock_cursor_seed', ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, 'mock_plaid', ?, ?, ?, 'mock_cursor_seed', ?, ?)
     ON CONFLICT (id) DO NOTHING`,
     [
       debitId,
+      userId,
       'Advantage Checking Debit',
       'Bank of America',
       '9042',
@@ -136,10 +122,10 @@ export async function seedDemoData(force = false): Promise<{ seeded: boolean; co
 
   const insertSql = `
     INSERT INTO transactions (
-      id, account_id, account_label, card_type, date, merchant, raw_description,
+      id, user_id, account_id, account_label, card_type, date, merchant, raw_description,
       amount, category, fruit_alias, source, external_id, dedupe_hash,
       is_excluded, exclude_reason, notes, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'mock_plaid', ?, ?, ?, ?, '', ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'mock_plaid', ?, ?, ?, ?, '', ?)
     ON CONFLICT (dedupe_hash) DO NOTHING
   `;
 
@@ -150,12 +136,13 @@ export async function seedDemoData(force = false): Promise<{ seeded: boolean; co
     const accountId = item.card === 'credit' ? creditId : debitId;
     const accountLabel =
       item.card === 'credit' ? 'Sapphire Reserve ••4821' : 'Advantage Checking ••9042';
-    const extId = `seed_tx_${i + 1}`;
-    const hash = makeDedupeHash('mock_plaid', date, item.amount, item.raw, extId);
+    const extId = `seed_${shortUid}_${i + 1}`;
+    const hash = makeDedupeHash(`${userId}:mock_plaid`, date, item.amount, item.raw, extId);
     const classified = classifyTransaction(item.raw, item.amount, item.plaidCat);
 
     const res = await db.run(insertSql, [
       `tx_${crypto.randomUUID().slice(0, 12)}`,
+      userId,
       accountId,
       accountLabel,
       item.card,
@@ -175,19 +162,22 @@ export async function seedDemoData(force = false): Promise<{ seeded: boolean; co
   }
 
   const noteSql =
-    'INSERT INTO daily_notes (date, note, updated_at) VALUES (?, ?, ?) ON CONFLICT (date) DO NOTHING';
+    'INSERT INTO user_daily_notes (user_id, date, note, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT (user_id, date) DO NOTHING';
   await db.run(noteSql, [
+    userId,
     getDateOffset(0),
     'Stuck close to the daily budget target! Ramen lunch was worth every Poko.',
     now,
   ]);
   await db.run(noteSql, [
+    userId,
     getDateOffset(1),
     'Treated myself to a new game and Uniqlo jacket — need a couple lighter days to replenish rations.',
     now,
   ]);
 
   await logSync(
+    userId,
     'mock_plaid',
     'success',
     count,
@@ -196,11 +186,4 @@ export async function seedDemoData(force = false): Promise<{ seeded: boolean; co
   );
 
   return { seeded: true, count };
-}
-
-export async function clearAllTransactionsAndAccounts(): Promise<void> {
-  await db.run('DELETE FROM transactions');
-  await db.run('DELETE FROM accounts');
-  await db.run('DELETE FROM daily_notes');
-  await db.run('DELETE FROM sync_logs');
 }

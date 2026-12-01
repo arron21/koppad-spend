@@ -13,6 +13,7 @@ import { TrendsAdvisorView } from './components/TrendsAdvisorView';
 import type {
   AccountRecord,
   AppSettings,
+  AuthUser,
   DayReportResponse,
   MonthDaysResponse,
   PikminCategory,
@@ -33,7 +34,10 @@ export default function App() {
   const [selectedDate, setSelectedDate] = useState<string>(getLocalToday);
   const [activeMonth, setActiveMonth] = useState<string>(() => getLocalToday().slice(0, 7));
 
-  const [authEnabled, setAuthEnabled] = useState(false);
+  const [authBootstrapping, setAuthBootstrapping] = useState(true);
+  const [authEnabled, setAuthEnabled] = useState(true);
+  const [hasAnyUsers, setHasAnyUsers] = useState(true);
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [isLocked, setIsLocked] = useState(false);
   const [dbBackend, setDbBackend] = useState<'postgres' | 'sqlite' | 'ephemeral_json'>('sqlite');
 
@@ -82,6 +86,7 @@ export default function App() {
     setSettings(appSettings);
     setHiddenTotalCount(hiddenData.totalCount);
     if (pStatus.dbBackend) setDbBackend(pStatus.dbBackend);
+    return accts;
   }, []);
 
   const loadDay = useCallback(async (dateToLoad: string) => {
@@ -106,6 +111,7 @@ export default function App() {
         }
       } catch (err) {
         if (err instanceof UnauthorizedError) {
+          setCurrentUser(null);
           setIsLocked(true);
           return;
         }
@@ -134,24 +140,35 @@ export default function App() {
         setSelectedDate(initialDate);
         setActiveMonth(initialDate.slice(0, 7));
         setAuthEnabled(auth.authEnabled);
+        setHasAnyUsers(auth.hasAnyUsers ?? true);
         setDbBackend(auth.dbBackend);
 
         if (auth.authEnabled && !auth.authenticated) {
+          setCurrentUser(null);
           setIsLocked(true);
           setLoading(false);
+          setAuthBootstrapping(false);
           return;
         }
 
+        if (auth.user) {
+          setCurrentUser(auth.user);
+        }
+        setAuthBootstrapping(false);
         await Promise.all([loadMonthAndMeta(initialDate.slice(0, 7)), loadDay(initialDate)]);
       } catch (err) {
         if (!mounted) return;
         if (err instanceof UnauthorizedError) {
+          setCurrentUser(null);
           setIsLocked(true);
         } else {
           notify(err instanceof Error ? err.message : 'Unable to reach KopPad API server', true);
         }
       } finally {
-        if (mounted) setLoading(false);
+        if (mounted) {
+          setAuthBootstrapping(false);
+          setLoading(false);
+        }
       }
     })();
     return () => {
@@ -159,19 +176,37 @@ export default function App() {
     };
   }, [loadMonthAndMeta, loadDay, notify]);
 
-  const handleUnlocked = async () => {
+  const handleUnlocked = async (user: AuthUser) => {
     setLoading(true);
+    setCurrentUser(user);
+    setHasAnyUsers(true);
     setIsLocked(false);
     try {
-      await Promise.all([loadMonthAndMeta(activeMonth), loadDay(selectedDate)]);
+      const [accts] = await Promise.all([
+        loadMonthAndMeta(activeMonth),
+        loadDay(selectedDate),
+      ]);
+      if (accts.length === 0) {
+        notify(`Welcome aboard, ${user.displayName}! Connect your Plaid cards in Cards & CSV.`);
+      } else {
+        notify(`Welcome back, ${user.displayName}!`);
+      }
     } finally {
       setLoading(false);
     }
   };
 
-  const handleLockNow = async () => {
+  const handleSignOut = async () => {
     soundEngine.playTap();
     await api.logout();
+    setCurrentUser(null);
+    setMonthData(null);
+    setDayReport(null);
+    setAccounts([]);
+    setPlaidStatus(null);
+    setSettings(null);
+    setHiddenTotalCount(0);
+    setHasAnyUsers(true);
     setIsLocked(true);
   };
 
@@ -201,6 +236,7 @@ export default function App() {
       await refreshAll();
     } catch (err) {
       if (err instanceof UnauthorizedError) {
+        setCurrentUser(null);
         setIsLocked(true);
       } else {
         notify(err instanceof Error ? err.message : 'Card sync failed', true);
@@ -328,8 +364,17 @@ export default function App() {
         <div className="orbital-planet-limb" />
       </div>
 
-      {isLocked ? (
-        <LockScreen onUnlocked={handleUnlocked} />
+      {authBootstrapping ? (
+        <main style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: 20 }}>
+          <section className="k-panel" style={{ textAlign: 'center', padding: '36px 28px', maxWidth: 380 }}>
+            <DrakeEmblemIcon size={40} />
+            <p style={{ color: 'var(--text-secondary)', marginTop: 12, marginBottom: 0 }}>
+              Establishing KopPad crew telemetry...
+            </p>
+          </section>
+        </main>
+      ) : isLocked ? (
+        <LockScreen hasAnyUsers={hasAnyUsers} onUnlocked={handleUnlocked} />
       ) : (
         <div className="koppad-shell">
           {/* KopPad Top Header */}
@@ -341,6 +386,14 @@ export default function App() {
               <div className="koppad-title-group">
                 <h1>KopPad Ledger</h1>
                 <div className="koppad-subtitle">
+                  {currentUser && (
+                    <>
+                      <span style={{ color: 'var(--koppad-cyan)', fontWeight: 700 }} title={currentUser.email}>
+                        👤 {currentUser.displayName}
+                      </span>
+                      <span>·</span>
+                    </>
+                  )}
                   <span>{accounts.length} card{accounts.length === 1 ? '' : 's'} linked</span>
                   <span>·</span>
                   <span
@@ -471,11 +524,15 @@ export default function App() {
                   type="button"
                   id="btn-lock-koppad"
                   className="k-btn k-btn-icon"
-                  onClick={handleLockNow}
-                  title="Lock KopPad"
-                  aria-label="Lock KopPad"
+                  onClick={handleSignOut}
+                  title={
+                    currentUser
+                      ? `Sign out (${currentUser.email})`
+                      : 'Sign out of KopPad'
+                  }
+                  aria-label="Sign out of KopPad"
                 >
-                  🔒
+                  🚪
                 </button>
               )}
             </div>
@@ -502,6 +559,7 @@ export default function App() {
               <DayEndSequence
                 report={dayReport}
                 replayToken={replayToken}
+                hasLinkedCards={accounts.length > 0}
                 onSelectDate={handleSelectDate}
                 onSaveNote={handleSaveNote}
                 onEditTx={(tx) => {
@@ -517,6 +575,10 @@ export default function App() {
                 onOpenHiddenTab={() => {
                   soundEngine.playTap();
                   setActiveTab('hidden');
+                }}
+                onOpenCardsTab={() => {
+                  soundEngine.playTap();
+                  setActiveTab('sync');
                 }}
               />
             ) : activeTab === 'trends' ? (

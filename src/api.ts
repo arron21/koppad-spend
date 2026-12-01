@@ -2,6 +2,7 @@ import type {
   AccountRecord,
   AppSettings,
   AuthStatusResponse,
+  AuthUser,
   CsvColumnMapping,
   CsvPreviewResponse,
   DayReportResponse,
@@ -46,11 +47,18 @@ export const api = {
 
   getAuthStatus: () => request<AuthStatusResponse>('/api/auth/status'),
 
-  login: (password: string) =>
-    request<{ ok: boolean; authenticated: boolean }>('/api/auth/login', {
+  register: (payload: { email: string; password: string; displayName?: string }) =>
+    request<{ ok: boolean; authenticated: boolean; user: AuthUser }>('/api/auth/register', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ password }),
+      body: JSON.stringify(payload),
+    }),
+
+  login: (email: string, password: string) =>
+    request<{ ok: boolean; authenticated: boolean; user: AuthUser }>('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password }),
     }),
 
   logout: () =>

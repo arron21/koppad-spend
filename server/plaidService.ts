@@ -123,7 +123,9 @@ function extractPlaidErrorMessage(err: unknown): {
   };
 }
 
-function buildPlaidClientForEnv(envName: 'sandbox' | 'development' | 'production'): PlaidApi | null {
+function buildPlaidClientForEnv(
+  envName: 'sandbox' | 'development' | 'production'
+): PlaidApi | null {
   if (!isRealPlaidConfigured()) return null;
   const basePath =
     envName === 'production'
@@ -158,7 +160,13 @@ function getPlaidClient(): PlaidApi | null {
   return buildPlaidClientForEnv(getEffectivePlaidEnv());
 }
 
-let cachedDiag: { ok: boolean; env: string; errorCode?: string; hint?: string; checkedAt: number } | null = null;
+let cachedDiag: {
+  ok: boolean;
+  env: string;
+  errorCode?: string;
+  hint?: string;
+  checkedAt: number;
+} | null = null;
 
 export async function diagnosePlaidSetup(): Promise<{
   ok: boolean;
@@ -174,7 +182,7 @@ export async function diagnosePlaidSetup(): Promise<{
     return rest;
   }
   try {
-    const res = await createPlaidLinkToken('https://koppad-spend.vercel.app');
+    const res = await createPlaidLinkToken('koppad-healthcheck', 'https://koppad-spend.vercel.app');
     cachedDiag = { ok: true, env: res.plaidEnv, checkedAt: Date.now() };
     return { ok: true, env: res.plaidEnv };
   } catch (err) {
@@ -196,10 +204,11 @@ export async function diagnosePlaidSetup(): Promise<{
   }
 }
 
-export async function getPlaidStatus() {
+export async function getPlaidStatus(userId: string) {
   const realConfigured = isRealPlaidConfigured();
   const recentLogs = await db.all(
-    'SELECT id, source, status, added_count, skipped_count, message, created_at FROM sync_logs ORDER BY id DESC LIMIT 12'
+    'SELECT id, source, status, added_count, skipped_count, message, created_at FROM sync_logs WHERE user_id = ? ORDER BY id DESC LIMIT 12',
+    [userId]
   );
 
   return {
@@ -212,7 +221,10 @@ export async function getPlaidStatus() {
   };
 }
 
-export async function createPlaidLinkToken(originUrl?: string): Promise<{
+export async function createPlaidLinkToken(
+  userId: string,
+  originUrl?: string
+): Promise<{
   linkToken: string;
   mode: 'plaid_live' | 'local_sandbox';
   plaidEnv: string;
@@ -237,7 +249,7 @@ export async function createPlaidLinkToken(originUrl?: string): Promise<{
   ) => {
     const client = buildPlaidClientForEnv(envToTry)!;
     const response = await client.linkTokenCreate({
-      user: { client_user_id: 'koppad-captain-local' },
+      user: { client_user_id: userId },
       client_name: 'KopPad Ledger',
       products: [Products.Transactions],
       country_codes: [CountryCode.Us],
@@ -272,8 +284,7 @@ export async function createPlaidLinkToken(originUrl?: string): Promise<{
       }
     }
 
-    // 2. If user pasted a Production PLAID_SECRET while PLAID_ENV is still 'sandbox' (or vice-versa),
-    // automatically try the opposite environment so it works without getting stuck on INVALID_API_KEYS!
+    // 2. Auto-detect Sandbox vs Production PLAID_SECRET if PLAID_ENV mismatched
     if (parsed.code === 'INVALID_API_KEYS') {
       const fallbackEnv = primaryEnv === 'production' ? 'sandbox' : 'production';
       try {
@@ -287,7 +298,7 @@ export async function createPlaidLinkToken(originUrl?: string): Promise<{
       }
     }
 
-    await logSync('plaid', 'error', 0, 0, `Plaid Link token error: ${parsed.message}`);
+    await logSync(userId, 'plaid', 'error', 0, 0, `Plaid Link token error: ${parsed.message}`);
     throw new Error(`Plaid API Error: ${parsed.message}`);
   }
 }
@@ -303,7 +314,10 @@ function randomAmount(min: number, max: number): number {
   return Math.round((min + Math.random() * (max - min)) * 100) / 100;
 }
 
-export async function linkMockAccount(presetId: string): Promise<{
+export async function linkMockAccount(
+  userId: string,
+  presetId: string
+): Promise<{
   account: Record<string, unknown>;
   addedTransactions: number;
 }> {
@@ -313,8 +327,8 @@ export async function linkMockAccount(presetId: string): Promise<{
   }
 
   const existing = await db.get<Record<string, unknown>>(
-    "SELECT * FROM accounts WHERE source = 'mock_plaid' AND plaid_item_id = ?",
-    [`mock_item_${preset.id}`]
+    "SELECT * FROM accounts WHERE user_id = ? AND source = 'mock_plaid' AND plaid_item_id = ?",
+    [userId, `mock_item_${preset.id}`]
   );
 
   if (existing) {
@@ -328,11 +342,12 @@ export async function linkMockAccount(presetId: string): Promise<{
   const accountId = `acc_${crypto.randomUUID().slice(0, 10)}`;
   await db.run(
     `INSERT INTO accounts (
-      id, name, institution, mask, type, source, plaid_item_id, plaid_access_token,
+      id, user_id, name, institution, mask, type, source, plaid_item_id, plaid_access_token,
       plaid_account_id, sync_cursor, last_synced_at, created_at
-    ) VALUES (?, ?, ?, ?, ?, 'mock_plaid', ?, ?, ?, 'mock_cursor_1', ?, ?)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, 'mock_plaid', ?, ?, ?, 'mock_cursor_1', ?, ?)`,
     [
       accountId,
+      userId,
       preset.name,
       preset.institution,
       preset.mask,
@@ -346,6 +361,7 @@ export async function linkMockAccount(presetId: string): Promise<{
   );
 
   const addedTransactions = await generateMockTransactionsForAccount(
+    userId,
     accountId,
     `${preset.name} ••${preset.mask}`,
     preset.type,
@@ -354,6 +370,7 @@ export async function linkMockAccount(presetId: string): Promise<{
   );
 
   await logSync(
+    userId,
     'mock_plaid',
     'success',
     addedTransactions,
@@ -362,13 +379,14 @@ export async function linkMockAccount(presetId: string): Promise<{
   );
 
   const created = (await db.get<Record<string, unknown>>(
-    'SELECT * FROM accounts WHERE id = ?',
-    [accountId]
+    'SELECT * FROM accounts WHERE id = ? AND user_id = ?',
+    [accountId, userId]
   ))!;
   return { account: sanitizeAccount(created), addedTransactions };
 }
 
 export async function exchangeRealPlaidPublicToken(
+  userId: string,
   publicToken: string,
   institutionName?: string
 ): Promise<{
@@ -397,11 +415,12 @@ export async function exchangeRealPlaidPublicToken(
     const id = `plaid_${crypto.randomUUID().slice(0, 10)}`;
     await db.run(
       `INSERT INTO accounts (
-        id, name, institution, mask, type, source, plaid_item_id, plaid_access_token,
+        id, user_id, name, institution, mask, type, source, plaid_item_id, plaid_access_token,
         plaid_account_id, sync_cursor, last_synced_at, created_at
-      ) VALUES (?, ?, ?, ?, ?, 'plaid', ?, ?, ?, NULL, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, 'plaid', ?, ?, ?, NULL, ?, ?)`,
       [
         id,
+        userId,
         acct.name || acct.official_name || 'Connected Card',
         institutionName || 'Plaid Institution',
         acct.mask || '',
@@ -415,13 +434,17 @@ export async function exchangeRealPlaidPublicToken(
     );
 
     const row = (await db.get<Record<string, unknown>>(
-      'SELECT * FROM accounts WHERE id = ?',
-      [id]
+      'SELECT * FROM accounts WHERE id = ? AND user_id = ?',
+      [id, userId]
     ))!;
     createdAccounts.push(sanitizeAccount(row));
   }
 
-  const syncResult = await syncAllAccounts({ simulateMockPurchase: false, triggerSource: 'plaid' });
+  const syncResult = await syncAllAccounts({
+    userId,
+    simulateMockPurchase: false,
+    triggerSource: 'plaid',
+  });
   return {
     accounts: createdAccounts,
     addedTransactions: syncResult.addedCount,
@@ -429,6 +452,7 @@ export async function exchangeRealPlaidPublicToken(
 }
 
 async function generateMockTransactionsForAccount(
+  userId: string,
   accountId: string,
   accountLabel: string,
   cardType: 'credit' | 'debit',
@@ -437,10 +461,10 @@ async function generateMockTransactionsForAccount(
 ): Promise<number> {
   const insertSql = `
     INSERT INTO transactions (
-      id, account_id, account_label, card_type, date, merchant, raw_description,
+      id, user_id, account_id, account_label, card_type, date, merchant, raw_description,
       amount, category, fruit_alias, source, external_id, dedupe_hash,
       is_excluded, exclude_reason, notes, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'mock_plaid', ?, ?, ?, ?, '', ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'mock_plaid', ?, ?, ?, ?, '', ?)
     ON CONFLICT (dedupe_hash) DO NOTHING
   `;
 
@@ -455,11 +479,12 @@ async function generateMockTransactionsForAccount(
     const dateStr = formatLocalDate(txDate);
     const amount = randomAmount(pick.min, pick.max);
     const extId = `mock_tx_${crypto.randomUUID().slice(0, 12)}`;
-    const hash = makeDedupeHash('mock_plaid', dateStr, amount, pick.raw, extId);
+    const hash = makeDedupeHash(`${userId}:mock_plaid`, dateStr, amount, pick.raw, extId);
     const classified = classifyTransaction(pick.raw, amount, pick.plaidCat);
 
     const res = await db.run(insertSql, [
       `tx_${crypto.randomUUID().slice(0, 12)}`,
+      userId,
       accountId,
       accountLabel,
       cardType,
@@ -482,6 +507,8 @@ async function generateMockTransactionsForAccount(
 }
 
 export async function syncAllAccounts(options?: {
+  userId?: string;
+  itemId?: string;
   simulateMockPurchase?: boolean;
   triggerSource?: string;
 }): Promise<{
@@ -490,8 +517,9 @@ export async function syncAllAccounts(options?: {
   syncedAccounts: number;
   message: string;
 }> {
-  const accounts = await db.all<{
+  type SyncAccountRow = {
     id: string;
+    user_id: string;
     name: string;
     institution: string;
     mask: string;
@@ -501,7 +529,24 @@ export async function syncAllAccounts(options?: {
     plaid_access_token: string | null;
     plaid_account_id: string | null;
     sync_cursor: string | null;
-  }>("SELECT * FROM accounts WHERE source IN ('plaid', 'mock_plaid')");
+  };
+
+  let accounts: SyncAccountRow[];
+  if (options?.userId) {
+    accounts = await db.all<SyncAccountRow>(
+      "SELECT * FROM accounts WHERE user_id = ? AND source IN ('plaid', 'mock_plaid')",
+      [options.userId]
+    );
+  } else if (options?.itemId) {
+    accounts = await db.all<SyncAccountRow>(
+      "SELECT * FROM accounts WHERE plaid_item_id = ? AND source = 'plaid'",
+      [options.itemId]
+    );
+  } else {
+    accounts = await db.all<SyncAccountRow>(
+      "SELECT * FROM accounts WHERE source IN ('plaid', 'mock_plaid')"
+    );
+  }
 
   if (accounts.length === 0) {
     return {
@@ -515,12 +560,18 @@ export async function syncAllAccounts(options?: {
   let totalAdded = 0;
   let totalSkipped = 0;
   const now = new Date().toISOString();
+  const perUserAdded = new Map<string, { added: number; skipped: number; count: number }>();
+  for (const a of accounts) {
+    const cur = perUserAdded.get(a.user_id) ?? { added: 0, skipped: 0, count: 0 };
+    cur.count += 1;
+    perUserAdded.set(a.user_id, cur);
+  }
 
   const plaidClient = getPlaidClient();
   const realAccounts = accounts.filter((a) => a.source === 'plaid' && a.plaid_access_token);
-  const byItem = new Map<string, typeof realAccounts>();
+  const byItem = new Map<string, SyncAccountRow[]>();
   for (const a of realAccounts) {
-    const key = a.plaid_item_id || a.id;
+    const key = `${a.user_id}:${a.plaid_item_id || a.id}`;
     const list = byItem.get(key) ?? [];
     list.push(a);
     byItem.set(key, list);
@@ -529,10 +580,10 @@ export async function syncAllAccounts(options?: {
   if (plaidClient) {
     const insertSql = `
       INSERT INTO transactions (
-        id, account_id, account_label, card_type, date, merchant, raw_description,
+        id, user_id, account_id, account_label, card_type, date, merchant, raw_description,
         amount, category, fruit_alias, source, external_id, dedupe_hash,
         is_excluded, exclude_reason, notes, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'plaid', ?, ?, ?, ?, '', ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'plaid', ?, ?, ?, ?, '', ?)
       ON CONFLICT (dedupe_hash) DO NOTHING
     `;
 
@@ -555,12 +606,19 @@ export async function syncAllAccounts(options?: {
           for (const tx of data.added) {
             const matchedAcct =
               itemAccounts.find((a) => a.plaid_account_id === tx.account_id) ?? primary;
+            const ownerId = matchedAcct.user_id;
             const label = matchedAcct.mask
               ? `${matchedAcct.name} ••${matchedAcct.mask}`
               : matchedAcct.name;
             const rawDesc = tx.merchant_name || tx.name;
             const roundedAmount = Math.round(tx.amount * 100) / 100;
-            const hash = makeDedupeHash('plaid', tx.date, roundedAmount, rawDesc, tx.transaction_id);
+            const hash = makeDedupeHash(
+              `${ownerId}:plaid`,
+              tx.date,
+              roundedAmount,
+              rawDesc,
+              tx.transaction_id
+            );
             const classified = classifyTransaction(
               rawDesc,
               roundedAmount,
@@ -569,6 +627,7 @@ export async function syncAllAccounts(options?: {
 
             const inserted = await db.run(insertSql, [
               `tx_${crypto.randomUUID().slice(0, 12)}`,
+              ownerId,
               matchedAcct.id,
               label,
               matchedAcct.type,
@@ -584,8 +643,15 @@ export async function syncAllAccounts(options?: {
               classified.excludeReason,
               now,
             ]);
-            if (inserted.changes > 0) totalAdded++;
-            else totalSkipped++;
+
+            const uStats = perUserAdded.get(ownerId);
+            if (inserted.changes > 0) {
+              totalAdded++;
+              if (uStats) uStats.added++;
+            } else {
+              totalSkipped++;
+              if (uStats) uStats.skipped++;
+            }
           }
 
           cursor = data.next_cursor;
@@ -601,7 +667,14 @@ export async function syncAllAccounts(options?: {
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Plaid sync failed';
-        await logSync('plaid', 'error', 0, 0, `Plaid sync error for ${primary.institution}: ${msg}`);
+        await logSync(
+          primary.user_id,
+          'plaid',
+          'error',
+          0,
+          0,
+          `Plaid sync error for ${primary.institution}: ${msg}`
+        );
       }
     }
   }
@@ -613,17 +686,32 @@ export async function syncAllAccounts(options?: {
   if (mockAccounts.length > 0 && options?.simulateMockPurchase) {
     const chosen = mockAccounts[Math.floor(Math.random() * mockAccounts.length)];
     const label = chosen.mask ? `${chosen.name} ••${chosen.mask}` : chosen.name;
-    const added = await generateMockTransactionsForAccount(chosen.id, label, chosen.type, 1, 0);
+    const added = await generateMockTransactionsForAccount(
+      chosen.user_id,
+      chosen.id,
+      label,
+      chosen.type,
+      1,
+      0
+    );
     totalAdded += added;
+    const uStats = perUserAdded.get(chosen.user_id);
+    if (uStats) uStats.added += added;
   }
 
   const trigger = options?.triggerSource || (plaidClient ? 'plaid' : 'mock_plaid');
+  for (const [uid, stats] of perUserAdded.entries()) {
+    const uMsg =
+      stats.added > 0
+        ? `Synced ${stats.count} card(s): +${stats.added} new transaction${stats.added === 1 ? '' : 's'} discovered.`
+        : `Synced ${stats.count} card(s): all transactions are up to date.`;
+    await logSync(uid, trigger, 'success', stats.added, stats.skipped, uMsg);
+  }
+
   const message =
     totalAdded > 0
       ? `Synced ${accounts.length} card(s): +${totalAdded} new transaction${totalAdded === 1 ? '' : 's'} discovered.`
       : `Synced ${accounts.length} card(s): all transactions are up to date.`;
-
-  await logSync(trigger, 'success', totalAdded, totalSkipped, message);
 
   return {
     addedCount: totalAdded,

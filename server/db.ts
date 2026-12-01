@@ -26,12 +26,12 @@ export function getPostgresUrl(): string | null {
   for (const c of candidates) {
     if (c && c.trim()) return c.trim();
   }
-  // Also support custom-prefixed Vercel Storage integrations (e.g. KOPPAD_DATABASE_URL / KOPPAD_POSTGRES_URL)
+  // Support custom-prefixed Vercel Storage integrations (e.g. KOPPAD_DATABASE_URL / KOPPAD_POSTGRES_URL)
   for (const [key, val] of Object.entries(process.env)) {
     if (
       val &&
       val.trim().startsWith('postgres') &&
-      (/(DATABASE_URL|POSTGRES_URL)$/i.test(key))
+      /(DATABASE_URL|POSTGRES_URL)$/i.test(key)
     ) {
       return val.trim();
     }
@@ -60,8 +60,32 @@ class PostgresDriver implements AsyncDbDriver {
 
   public async initSchema(): Promise<void> {
     await this.pool.query(`
+      CREATE TABLE IF NOT EXISTS users (
+        id TEXT PRIMARY KEY,
+        email TEXT NOT NULL UNIQUE,
+        display_name TEXT NOT NULL DEFAULT '',
+        password_hash TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS user_settings (
+        user_id TEXT NOT NULL,
+        key TEXT NOT NULL,
+        value TEXT NOT NULL,
+        PRIMARY KEY (user_id, key)
+      );
+
+      CREATE TABLE IF NOT EXISTS user_daily_notes (
+        user_id TEXT NOT NULL,
+        date TEXT NOT NULL,
+        note TEXT NOT NULL DEFAULT '',
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, date)
+      );
+
       CREATE TABLE IF NOT EXISTS accounts (
         id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL DEFAULT 'legacy',
         name TEXT NOT NULL,
         institution TEXT NOT NULL,
         mask TEXT DEFAULT '',
@@ -77,6 +101,7 @@ class PostgresDriver implements AsyncDbDriver {
 
       CREATE TABLE IF NOT EXISTS transactions (
         id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL DEFAULT 'legacy',
         account_id TEXT REFERENCES accounts(id) ON DELETE SET NULL,
         account_label TEXT NOT NULL,
         card_type TEXT NOT NULL CHECK(card_type IN ('credit', 'debit', 'cash')),
@@ -113,6 +138,7 @@ class PostgresDriver implements AsyncDbDriver {
 
       CREATE TABLE IF NOT EXISTS sync_logs (
         id SERIAL PRIMARY KEY,
+        user_id TEXT NOT NULL DEFAULT 'legacy',
         source TEXT NOT NULL,
         status TEXT NOT NULL,
         added_count INTEGER NOT NULL DEFAULT 0,
@@ -123,6 +149,7 @@ class PostgresDriver implements AsyncDbDriver {
 
       CREATE TABLE IF NOT EXISTS push_subscriptions (
         endpoint TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL DEFAULT 'legacy',
         p256dh TEXT NOT NULL,
         auth TEXT NOT NULL,
         timezone TEXT NOT NULL DEFAULT 'America/Los_Angeles',
@@ -131,10 +158,19 @@ class PostgresDriver implements AsyncDbDriver {
       );
     `);
 
-    // Add refund_status column on existing live Postgres databases seamlessly
-    await this.pool.query(
-      `ALTER TABLE transactions ADD COLUMN IF NOT EXISTS refund_status TEXT NOT NULL DEFAULT 'none'`
-    );
+    // Zero-downtime column migrations for existing live Postgres databases
+    await this.pool.query(`
+      ALTER TABLE transactions ADD COLUMN IF NOT EXISTS refund_status TEXT NOT NULL DEFAULT 'none';
+      ALTER TABLE accounts ADD COLUMN IF NOT EXISTS user_id TEXT NOT NULL DEFAULT 'legacy';
+      ALTER TABLE transactions ADD COLUMN IF NOT EXISTS user_id TEXT NOT NULL DEFAULT 'legacy';
+      ALTER TABLE sync_logs ADD COLUMN IF NOT EXISTS user_id TEXT NOT NULL DEFAULT 'legacy';
+      ALTER TABLE push_subscriptions ADD COLUMN IF NOT EXISTS user_id TEXT NOT NULL DEFAULT 'legacy';
+
+      CREATE INDEX IF NOT EXISTS idx_accounts_user ON accounts(user_id);
+      CREATE INDEX IF NOT EXISTS idx_transactions_user_date ON transactions(user_id, date);
+      CREATE INDEX IF NOT EXISTS idx_sync_logs_user ON sync_logs(user_id);
+      CREATE INDEX IF NOT EXISTS idx_push_subs_user ON push_subscriptions(user_id);
+    `);
 
     // Upgrade existing live Postgres CHECK constraint to allow 'home' and 'self_care'
     await this.pool.query(`
@@ -210,10 +246,43 @@ class LocalSqliteDriver implements AsyncDbDriver {
     this.sqlite = sqlite;
   }
 
+  private ensureColumn(table: string, colName: string, definition: string): void {
+    const cols = this.sqlite.prepare(`PRAGMA table_info('${table}')`).all() as Array<{
+      name: string;
+    }>;
+    if (cols.length > 0 && !cols.some((c) => c.name === colName)) {
+      this.sqlite.exec(`ALTER TABLE ${table} ADD COLUMN ${colName} ${definition}`);
+    }
+  }
+
   public async initSchema(): Promise<void> {
     this.sqlite.exec(`
+      CREATE TABLE IF NOT EXISTS users (
+        id TEXT PRIMARY KEY,
+        email TEXT NOT NULL UNIQUE,
+        display_name TEXT NOT NULL DEFAULT '',
+        password_hash TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS user_settings (
+        user_id TEXT NOT NULL,
+        key TEXT NOT NULL,
+        value TEXT NOT NULL,
+        PRIMARY KEY (user_id, key)
+      );
+
+      CREATE TABLE IF NOT EXISTS user_daily_notes (
+        user_id TEXT NOT NULL,
+        date TEXT NOT NULL,
+        note TEXT NOT NULL DEFAULT '',
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, date)
+      );
+
       CREATE TABLE IF NOT EXISTS accounts (
         id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL DEFAULT 'legacy',
         name TEXT NOT NULL,
         institution TEXT NOT NULL,
         mask TEXT DEFAULT '',
@@ -229,6 +298,7 @@ class LocalSqliteDriver implements AsyncDbDriver {
 
       CREATE TABLE IF NOT EXISTS transactions (
         id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL DEFAULT 'legacy',
         account_id TEXT REFERENCES accounts(id) ON DELETE SET NULL,
         account_label TEXT NOT NULL,
         card_type TEXT NOT NULL CHECK(card_type IN ('credit', 'debit', 'cash')),
@@ -265,6 +335,7 @@ class LocalSqliteDriver implements AsyncDbDriver {
 
       CREATE TABLE IF NOT EXISTS sync_logs (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id TEXT NOT NULL DEFAULT 'legacy',
         source TEXT NOT NULL,
         status TEXT NOT NULL,
         added_count INTEGER NOT NULL DEFAULT 0,
@@ -275,6 +346,7 @@ class LocalSqliteDriver implements AsyncDbDriver {
 
       CREATE TABLE IF NOT EXISTS push_subscriptions (
         endpoint TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL DEFAULT 'legacy',
         p256dh TEXT NOT NULL,
         auth TEXT NOT NULL,
         timezone TEXT NOT NULL DEFAULT 'America/Los_Angeles',
@@ -283,15 +355,19 @@ class LocalSqliteDriver implements AsyncDbDriver {
       );
     `);
 
-    // Ensure refund_status column exists on existing local SQLite databases
-    const cols = this.sqlite.prepare("PRAGMA table_info('transactions')").all() as Array<{
-      name: string;
-    }>;
-    if (cols.length > 0 && !cols.some((c) => c.name === 'refund_status')) {
-      this.sqlite.exec(
-        "ALTER TABLE transactions ADD COLUMN refund_status TEXT NOT NULL DEFAULT 'none'"
-      );
-    }
+    // Ensure new columns exist on older local SQLite databases
+    this.ensureColumn('transactions', 'refund_status', "TEXT NOT NULL DEFAULT 'none'");
+    this.ensureColumn('accounts', 'user_id', "TEXT NOT NULL DEFAULT 'legacy'");
+    this.ensureColumn('transactions', 'user_id', "TEXT NOT NULL DEFAULT 'legacy'");
+    this.ensureColumn('sync_logs', 'user_id', "TEXT NOT NULL DEFAULT 'legacy'");
+    this.ensureColumn('push_subscriptions', 'user_id', "TEXT NOT NULL DEFAULT 'legacy'");
+
+    this.sqlite.exec(`
+      CREATE INDEX IF NOT EXISTS idx_accounts_user ON accounts(user_id);
+      CREATE INDEX IF NOT EXISTS idx_transactions_user_date ON transactions(user_id, date);
+      CREATE INDEX IF NOT EXISTS idx_sync_logs_user ON sync_logs(user_id);
+      CREATE INDEX IF NOT EXISTS idx_push_subs_user ON push_subscriptions(user_id);
+    `);
 
     // Upgrade older local SQLite table CHECK constraint if needed
     const tbl = this.sqlite
@@ -302,6 +378,7 @@ class LocalSqliteDriver implements AsyncDbDriver {
         PRAGMA foreign_keys = OFF;
         CREATE TABLE transactions_new (
           id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL DEFAULT 'legacy',
           account_id TEXT REFERENCES accounts(id) ON DELETE SET NULL,
           account_label TEXT NOT NULL,
           card_type TEXT NOT NULL CHECK(card_type IN ('credit', 'debit', 'cash')),
@@ -320,12 +397,22 @@ class LocalSqliteDriver implements AsyncDbDriver {
           notes TEXT NOT NULL DEFAULT '',
           created_at TEXT NOT NULL
         );
-        INSERT INTO transactions_new SELECT * FROM transactions;
+        INSERT INTO transactions_new (
+          id, user_id, account_id, account_label, card_type, date, merchant, raw_description,
+          amount, category, fruit_alias, source, external_id, dedupe_hash,
+          is_excluded, exclude_reason, refund_status, notes, created_at
+        )
+        SELECT
+          id, user_id, account_id, account_label, card_type, date, merchant, raw_description,
+          amount, category, fruit_alias, source, external_id, dedupe_hash,
+          is_excluded, exclude_reason, refund_status, notes, created_at
+        FROM transactions;
         DROP TABLE transactions;
         ALTER TABLE transactions_new RENAME TO transactions;
         CREATE INDEX IF NOT EXISTS idx_transactions_date ON transactions(date);
         CREATE INDEX IF NOT EXISTS idx_transactions_excluded ON transactions(is_excluded);
         CREATE INDEX IF NOT EXISTS idx_transactions_account ON transactions(account_id);
+        CREATE INDEX IF NOT EXISTS idx_transactions_user_date ON transactions(user_id, date);
         PRAGMA foreign_keys = ON;
       `);
     }
@@ -352,12 +439,21 @@ class LocalSqliteDriver implements AsyncDbDriver {
 }
 
 interface JsonStore {
+  users: Array<{
+    id: string;
+    email: string;
+    display_name: string;
+    password_hash: string;
+    created_at: string;
+  }>;
+  user_settings: Array<{ user_id: string; key: string; value: string }>;
+  user_daily_notes: Array<{ user_id: string; date: string; note: string; updated_at: string }>;
   accounts: Array<Record<string, unknown>>;
   transactions: Array<Record<string, unknown>>;
   daily_notes: Array<Record<string, unknown>>;
   settings: Array<{ key: string; value: string }>;
   sync_logs: Array<Record<string, unknown>>;
-  push_subscriptions?: Array<Record<string, unknown>>;
+  push_subscriptions: Array<Record<string, unknown>>;
   nextLogId: number;
 }
 
@@ -374,14 +470,27 @@ class EphemeralJsonDriver implements AsyncDbDriver {
   private load(): JsonStore {
     try {
       if (fs.existsSync(this.filePath)) {
-        const parsed = JSON.parse(fs.readFileSync(this.filePath, 'utf8')) as JsonStore;
-        parsed.push_subscriptions = parsed.push_subscriptions || [];
-        return parsed;
+        const parsed = JSON.parse(fs.readFileSync(this.filePath, 'utf8')) as Partial<JsonStore>;
+        return {
+          users: parsed.users || [],
+          user_settings: parsed.user_settings || [],
+          user_daily_notes: parsed.user_daily_notes || [],
+          accounts: parsed.accounts || [],
+          transactions: parsed.transactions || [],
+          daily_notes: parsed.daily_notes || [],
+          settings: parsed.settings || [],
+          sync_logs: parsed.sync_logs || [],
+          push_subscriptions: parsed.push_subscriptions || [],
+          nextLogId: parsed.nextLogId || 1,
+        };
       }
     } catch {
       // Ignore corrupted /tmp file
     }
     return {
+      users: [],
+      user_settings: [],
+      user_daily_notes: [],
       accounts: [],
       transactions: [],
       daily_notes: [],
@@ -405,23 +514,27 @@ class EphemeralJsonDriver implements AsyncDbDriver {
   public async run(sql: string, params: unknown[] = []): Promise<{ changes: number }> {
     const q = sql.replace(/\s+/g, ' ').trim();
 
-    if (/^DELETE FROM transactions$/i.test(q)) {
-      this.store.transactions = [];
+    if (/^INSERT INTO users/i.test(q)) {
+      const [id, email, display_name, password_hash, created_at] = params as string[];
+      if (this.store.users.some((u) => u.email === email)) {
+        throw new Error('Email already exists');
+      }
+      this.store.users.push({ id, email, display_name, password_hash, created_at });
       this.save();
       return { changes: 1 };
     }
-    if (/^DELETE FROM accounts$/i.test(q)) {
-      this.store.accounts = [];
-      this.save();
-      return { changes: 1 };
-    }
-    if (/^DELETE FROM daily_notes$/i.test(q)) {
-      this.store.daily_notes = [];
-      this.save();
-      return { changes: 1 };
-    }
-    if (/^DELETE FROM sync_logs$/i.test(q)) {
-      this.store.sync_logs = [];
+
+    if (/^INSERT INTO user_settings/i.test(q)) {
+      const [user_id, key, value] = params as [string, string, string];
+      const existing = this.store.user_settings.find(
+        (s) => s.user_id === user_id && s.key === key
+      );
+      if (existing) {
+        if (/DO NOTHING/i.test(q)) return { changes: 0 };
+        existing.value = value;
+      } else {
+        this.store.user_settings.push({ user_id, key, value });
+      }
       this.save();
       return { changes: 1 };
     }
@@ -439,10 +552,66 @@ class EphemeralJsonDriver implements AsyncDbDriver {
       return { changes: 1 };
     }
 
+    if (/^UPDATE accounts SET user_id = \? WHERE user_id = 'legacy'/i.test(q)) {
+      const [uid] = params;
+      let changes = 0;
+      for (const a of this.store.accounts) {
+        if (!a.user_id || a.user_id === 'legacy') {
+          a.user_id = uid;
+          changes++;
+        }
+      }
+      if (changes > 0) this.save();
+      return { changes };
+    }
+
+    if (/^UPDATE transactions SET user_id = \? WHERE user_id = 'legacy'/i.test(q)) {
+      const [uid] = params;
+      let changes = 0;
+      for (const t of this.store.transactions) {
+        if (!t.user_id || t.user_id === 'legacy') {
+          t.user_id = uid;
+          changes++;
+        }
+      }
+      if (changes > 0) this.save();
+      return { changes };
+    }
+
+    if (/^DELETE FROM transactions WHERE user_id = \?$/i.test(q)) {
+      const [uid] = params;
+      const before = this.store.transactions.length;
+      this.store.transactions = this.store.transactions.filter((t) => t.user_id !== uid);
+      this.save();
+      return { changes: before - this.store.transactions.length };
+    }
+    if (/^DELETE FROM accounts WHERE user_id = \?$/i.test(q)) {
+      const [uid] = params;
+      const before = this.store.accounts.length;
+      this.store.accounts = this.store.accounts.filter((a) => a.user_id !== uid);
+      this.save();
+      return { changes: before - this.store.accounts.length };
+    }
+    if (/^DELETE FROM user_daily_notes WHERE user_id = \?$/i.test(q)) {
+      const [uid] = params;
+      const before = this.store.user_daily_notes.length;
+      this.store.user_daily_notes = this.store.user_daily_notes.filter((n) => n.user_id !== uid);
+      this.save();
+      return { changes: before - this.store.user_daily_notes.length };
+    }
+    if (/^DELETE FROM sync_logs WHERE user_id = \?$/i.test(q)) {
+      const [uid] = params;
+      const before = this.store.sync_logs.length;
+      this.store.sync_logs = this.store.sync_logs.filter((l) => l.user_id !== uid);
+      this.save();
+      return { changes: before - this.store.sync_logs.length };
+    }
+
     if (/^INSERT INTO sync_logs/i.test(q)) {
-      const [source, status, added_count, skipped_count, message, created_at] = params;
+      const [user_id, source, status, added_count, skipped_count, message, created_at] = params;
       this.store.sync_logs.push({
         id: this.store.nextLogId++,
+        user_id,
         source,
         status,
         added_count,
@@ -454,315 +623,21 @@ class EphemeralJsonDriver implements AsyncDbDriver {
       return { changes: 1 };
     }
 
-    if (/^INSERT INTO accounts/i.test(q)) {
+    if (/INTO user_daily_notes/i.test(q)) {
       const doNothing = /DO NOTHING/i.test(q);
-      const id = String(params[0]);
-      if (doNothing && this.store.accounts.some((a) => a.id === id)) {
-        return { changes: 0 };
-      }
-      if (params.length === 7) {
-        const [accId, name, institution, mask, type, last_synced_at, created_at] = params;
-        this.store.accounts.push({
-          id: accId,
-          name,
-          institution,
-          mask,
-          type,
-          source: 'csv',
-          plaid_item_id: null,
-          plaid_access_token: null,
-          plaid_account_id: null,
-          sync_cursor: null,
-          last_synced_at,
-          created_at,
-        });
-      } else {
-        const sourceMatch = q.match(/'(mock_plaid|plaid)'/i);
-        const source = sourceMatch ? sourceMatch[1] : 'mock_plaid';
-        const cursorMatch = q.match(/'(mock_cursor_[^']+)'/);
-        let idx = 0;
-        const accId = params[idx++];
-        const name = params[idx++];
-        const institution = params[idx++];
-        const mask = params[idx++];
-        const type = params[idx++];
-        const plaid_item_id = params[idx++];
-        const plaid_access_token = params[idx++];
-        const plaid_account_id = params[idx++];
-        const sync_cursor = cursorMatch ? cursorMatch[1] : null;
-        const last_synced_at = params[idx++];
-        const created_at = params[idx++];
-        this.store.accounts.push({
-          id: accId,
-          name,
-          institution,
-          mask,
-          type,
-          source,
-          plaid_item_id,
-          plaid_access_token,
-          plaid_account_id,
-          sync_cursor,
-          last_synced_at,
-          created_at,
-        });
-      }
-      this.save();
-      return { changes: 1 };
-    }
-
-    if (/^UPDATE accounts SET sync_cursor = \?, last_synced_at = \? WHERE id = \?/i.test(q)) {
-      const [sync_cursor, last_synced_at, id] = params;
-      const acct = this.store.accounts.find((a) => a.id === id);
-      if (!acct) return { changes: 0 };
-      acct.sync_cursor = sync_cursor;
-      acct.last_synced_at = last_synced_at;
-      this.save();
-      return { changes: 1 };
-    }
-
-    if (/^UPDATE accounts SET last_synced_at = \? WHERE id = \?/i.test(q)) {
-      const [last_synced_at, id] = params;
-      const acct = this.store.accounts.find((a) => a.id === id);
-      if (!acct) return { changes: 0 };
-      acct.last_synced_at = last_synced_at;
-      this.save();
-      return { changes: 1 };
-    }
-
-    if (/^DELETE FROM accounts WHERE id = \?/i.test(q)) {
-      const [id] = params;
-      const before = this.store.accounts.length;
-      this.store.accounts = this.store.accounts.filter((a) => a.id !== id);
-      const changes = before - this.store.accounts.length;
-      if (changes > 0) {
-        for (const tx of this.store.transactions) {
-          if (tx.account_id === id) tx.account_id = null;
-        }
-        this.save();
-      }
-      return { changes };
-    }
-
-    if (/^INSERT INTO transactions/i.test(q)) {
-      const doNothing = /DO NOTHING/i.test(q);
-      const sourceMatch = q.match(/'(csv|manual|mock_plaid|plaid)'/i);
-      const source = sourceMatch ? sourceMatch[1] : 'manual';
-
-      let txObj: Record<string, unknown>;
-      if (source === 'manual') {
-        const [
-          id,
-          account_label,
-          card_type,
-          date,
-          merchant,
-          raw_description,
-          amount,
-          category,
-          fruit_alias,
-          dedupe_hash,
-          is_excluded,
-          exclude_reason,
-          refund_status,
-          notes,
-          created_at,
-        ] = params;
-        txObj = {
-          id,
-          account_id: null,
-          account_label,
-          card_type,
-          date,
-          merchant,
-          raw_description,
-          amount,
-          category,
-          fruit_alias,
-          source: 'manual',
-          external_id: null,
-          dedupe_hash,
-          is_excluded: is_excluded ?? 0,
-          exclude_reason: exclude_reason ?? null,
-          refund_status: refund_status ?? 'none',
-          notes,
-          created_at,
-        };
-      } else if (source === 'csv') {
-        const [
-          id,
-          account_id,
-          account_label,
-          card_type,
-          date,
-          merchant,
-          raw_description,
-          amount,
-          category,
-          fruit_alias,
-          dedupe_hash,
-          is_excluded,
-          exclude_reason,
-          created_at,
-        ] = params;
-        txObj = {
-          id,
-          account_id,
-          account_label,
-          card_type,
-          date,
-          merchant,
-          raw_description,
-          amount,
-          category,
-          fruit_alias,
-          source: 'csv',
-          external_id: null,
-          dedupe_hash,
-          is_excluded,
-          exclude_reason,
-          refund_status: 'none',
-          notes: '',
-          created_at,
-        };
-      } else {
-        const [
-          id,
-          account_id,
-          account_label,
-          card_type,
-          date,
-          merchant,
-          raw_description,
-          amount,
-          category,
-          fruit_alias,
-          external_id,
-          dedupe_hash,
-          is_excluded,
-          exclude_reason,
-          created_at,
-        ] = params;
-        txObj = {
-          id,
-          account_id,
-          account_label,
-          card_type,
-          date,
-          merchant,
-          raw_description,
-          amount,
-          category,
-          fruit_alias,
-          source,
-          external_id,
-          dedupe_hash,
-          is_excluded,
-          exclude_reason,
-          refund_status: 'none',
-          notes: '',
-          created_at,
-        };
-      }
-
-      if (
-        this.store.transactions.some(
-          (t) => t.dedupe_hash === txObj.dedupe_hash || t.id === txObj.id
-        )
-      ) {
-        if (doNothing) return { changes: 0 };
-        throw new Error('Duplicate transaction');
-      }
-
-      this.store.transactions.push(txObj);
-      this.save();
-      return { changes: 1 };
-    }
-
-    if (/^UPDATE transactions SET/i.test(q)) {
-      const [
-        merchant,
-        amount,
-        category,
-        fruit_alias,
-        date,
-        notes,
-        is_excluded,
-        exclude_reason,
-        refund_status,
-        id,
-      ] = params;
-      const tx = this.store.transactions.find((t) => t.id === id);
-      if (!tx) return { changes: 0 };
-      Object.assign(tx, {
-        merchant,
-        amount,
-        category,
-        fruit_alias,
-        date,
-        notes,
-        is_excluded,
-        exclude_reason,
-        refund_status: refund_status ?? tx.refund_status ?? 'none',
-      });
-      this.save();
-      return { changes: 1 };
-    }
-
-    if (/^DELETE FROM transactions WHERE id = \?/i.test(q)) {
-      const [id] = params;
-      const before = this.store.transactions.length;
-      this.store.transactions = this.store.transactions.filter((t) => t.id !== id);
-      const changes = before - this.store.transactions.length;
-      if (changes > 0) this.save();
-      return { changes };
-    }
-
-    if (/^DELETE FROM transactions WHERE account_id = \?/i.test(q)) {
-      const [accountId] = params;
-      const before = this.store.transactions.length;
-      this.store.transactions = this.store.transactions.filter((t) => t.account_id !== accountId);
-      const changes = before - this.store.transactions.length;
-      if (changes > 0) this.save();
-      return { changes };
-    }
-
-    if (/INTO daily_notes/i.test(q)) {
-      const doNothing = /DO NOTHING/i.test(q);
-      const [date, note, updated_at] = params;
-      const existing = this.store.daily_notes.find((n) => n.date === date);
+      const [user_id, date, note, updated_at] = params as [string, string, string, string];
+      const existing = this.store.user_daily_notes.find(
+        (n) => n.user_id === user_id && n.date === date
+      );
       if (existing) {
         if (doNothing) return { changes: 0 };
         existing.note = note;
         existing.updated_at = updated_at;
       } else {
-        this.store.daily_notes.push({ date, note, updated_at });
+        this.store.user_daily_notes.push({ user_id, date, note, updated_at });
       }
       this.save();
       return { changes: 1 };
-    }
-
-    if (/INTO push_subscriptions/i.test(q)) {
-      const [endpoint, p256dh, auth, timezone, user_agent, created_at] = params;
-      const list = this.store.push_subscriptions || (this.store.push_subscriptions = []);
-      const existing = list.find((s) => s.endpoint === endpoint);
-      if (existing) {
-        Object.assign(existing, { p256dh, auth, timezone, user_agent, created_at });
-      } else {
-        list.push({ endpoint, p256dh, auth, timezone, user_agent, created_at });
-      }
-      this.save();
-      return { changes: 1 };
-    }
-
-    if (/^DELETE FROM push_subscriptions WHERE endpoint = \?/i.test(q)) {
-      const [endpoint] = params;
-      const list = this.store.push_subscriptions || [];
-      const before = list.length;
-      this.store.push_subscriptions = list.filter((s) => s.endpoint !== endpoint);
-      const changes = before - this.store.push_subscriptions.length;
-      if (changes > 0) this.save();
-      return { changes };
     }
 
     return { changes: 0 };
@@ -773,50 +648,16 @@ class EphemeralJsonDriver implements AsyncDbDriver {
     params: unknown[] = []
   ): Promise<T | undefined> {
     const q = sql.replace(/\s+/g, ' ').trim();
-    if (/^SELECT COUNT\(\*\) as c FROM transactions/i.test(q)) {
-      return { c: this.store.transactions.length } as unknown as T;
+    if (/^SELECT COUNT\(\*\) as c FROM users/i.test(q)) {
+      return { c: this.store.users.length } as unknown as T;
     }
-    if (/^SELECT COUNT\(\*\) as c FROM accounts/i.test(q)) {
-      return { c: this.store.accounts.length } as unknown as T;
+    if (/^SELECT \* FROM users WHERE email = \?/i.test(q)) {
+      const [email] = params;
+      return this.store.users.find((u) => u.email === email) as unknown as T | undefined;
     }
-    if (/^SELECT COUNT\(\*\) as c FROM push_subscriptions/i.test(q)) {
-      return { c: (this.store.push_subscriptions || []).length } as unknown as T;
-    }
-    if (/^SELECT 1 FROM transactions WHERE dedupe_hash = \?/i.test(q)) {
-      const [hash] = params;
-      return (this.store.transactions.some((t) => t.dedupe_hash === hash)
-        ? { '?column?': 1 }
-        : undefined) as unknown as T | undefined;
-    }
-    if (/^SELECT id FROM accounts WHERE name = \? AND source = 'csv'/i.test(q)) {
-      const [name] = params;
-      const found = this.store.accounts.find((a) => a.name === name && a.source === 'csv');
-      return (found ? { id: found.id } : undefined) as unknown as T | undefined;
-    }
-    if (/^SELECT \* FROM accounts WHERE source = 'mock_plaid' AND plaid_item_id = \?/i.test(q)) {
-      const [itemId] = params;
-      return this.store.accounts.find(
-        (a) => a.source === 'mock_plaid' && a.plaid_item_id === itemId
-      ) as unknown as T | undefined;
-    }
-    if (/^SELECT \* FROM accounts WHERE id = \?/i.test(q)) {
+    if (/^SELECT id, email, display_name, created_at FROM users WHERE id = \?/i.test(q)) {
       const [id] = params;
-      return this.store.accounts.find((a) => a.id === id) as unknown as T | undefined;
-    }
-    if (/^SELECT \* FROM transactions WHERE id = \?/i.test(q)) {
-      const [id] = params;
-      return this.store.transactions.find((t) => t.id === id) as unknown as T | undefined;
-    }
-    if (/^SELECT COALESCE\(SUM\(amount\), 0\) as total FROM transactions/i.test(q)) {
-      const [start, end] = params as [string, string];
-      const total = this.store.transactions
-        .filter((t) => t.is_excluded === 0 && String(t.date) >= start && String(t.date) <= end)
-        .reduce((sum, t) => sum + Number(t.amount), 0);
-      return { total } as unknown as T;
-    }
-    if (/^SELECT note, updated_at FROM daily_notes WHERE date = \?/i.test(q)) {
-      const [date] = params;
-      return this.store.daily_notes.find((n) => n.date === date) as unknown as T | undefined;
+      return this.store.users.find((u) => u.id === id) as unknown as T | undefined;
     }
     return undefined;
   }
@@ -826,99 +667,12 @@ class EphemeralJsonDriver implements AsyncDbDriver {
     params: unknown[] = []
   ): Promise<T[]> {
     const q = sql.replace(/\s+/g, ' ').trim();
-    if (/^SELECT \* FROM push_subscriptions/i.test(q)) {
-      return [...(this.store.push_subscriptions || [])] as unknown as T[];
+    if (/^SELECT key, value FROM user_settings WHERE user_id = \?/i.test(q)) {
+      const [uid] = params;
+      return this.store.user_settings.filter((s) => s.user_id === uid) as unknown as T[];
     }
     if (/^SELECT key, value FROM settings/i.test(q)) {
       return [...this.store.settings] as unknown as T[];
-    }
-    if (/FROM sync_logs ORDER BY id DESC LIMIT 12/i.test(q)) {
-      return [...this.store.sync_logs]
-        .sort((a, b) => Number(b.id) - Number(a.id))
-        .slice(0, 12) as unknown as T[];
-    }
-    if (/^SELECT \* FROM accounts WHERE source IN \('plaid', 'mock_plaid'\)/i.test(q)) {
-      return this.store.accounts.filter(
-        (a) => a.source === 'plaid' || a.source === 'mock_plaid'
-      ) as unknown as T[];
-    }
-    if (/FROM accounts a ORDER BY a\.created_at DESC/i.test(q)) {
-      return [...this.store.accounts]
-        .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
-        .map((a) => ({
-          ...a,
-          tx_count: this.store.transactions.filter(
-            (t) => t.account_id === a.id && t.is_excluded === 0
-          ).length,
-        })) as unknown as T[];
-    }
-    if (/SELECT date, COUNT\(\*\) as "purchaseCount"/i.test(q)) {
-      const [start, end] = params as [string, string];
-      const map = new Map<string, { date: string; purchaseCount: number; totalSpent: number }>();
-      for (const t of this.store.transactions) {
-        const d = String(t.date);
-        if (t.is_excluded === 0 && d >= start && d <= end) {
-          const cur = map.get(d) ?? { date: d, purchaseCount: 0, totalSpent: 0 };
-          cur.purchaseCount += 1;
-          cur.totalSpent = Math.round((cur.totalSpent + Number(t.amount)) * 100) / 100;
-          map.set(d, cur);
-        }
-      }
-      return Array.from(map.values()).sort((a, b) => a.date.localeCompare(b.date)) as unknown as T[];
-    }
-    if (/SELECT date, COUNT\(\*\) as "hiddenCount"/i.test(q)) {
-      const [start, end] = params as [string, string];
-      const map = new Map<string, { date: string; hiddenCount: number }>();
-      for (const t of this.store.transactions) {
-        const d = String(t.date);
-        if (t.is_excluded === 1 && d >= start && d <= end) {
-          const cur = map.get(d) ?? { date: d, hiddenCount: 0 };
-          cur.hiddenCount += 1;
-          map.set(d, cur);
-        }
-      }
-      return Array.from(map.values()) as unknown as T[];
-    }
-    if (/^SELECT \* FROM transactions WHERE is_excluded = 1 ORDER BY date DESC/i.test(q)) {
-      return this.store.transactions
-        .filter((t) => Number(t.is_excluded) === 1)
-        .sort(
-          (a, b) =>
-            String(b.date).localeCompare(String(a.date)) ||
-            String(b.created_at).localeCompare(String(a.created_at))
-        )
-        .slice(0, 500) as unknown as T[];
-    }
-    if (/^SELECT \* FROM transactions WHERE is_excluded = 0 AND date >= \? AND date <= \?/i.test(q)) {
-      const [start, end] = params as [string, string];
-      return this.store.transactions
-        .filter((t) => Number(t.is_excluded) === 0 && String(t.date) >= start && String(t.date) <= end)
-        .sort((a, b) => String(a.date).localeCompare(String(b.date))) as unknown as T[];
-    }
-    if (/^SELECT \* FROM transactions WHERE date = \?/i.test(q)) {
-      const [date] = params;
-      return this.store.transactions
-        .filter((t) => t.date === date)
-        .sort(
-          (a, b) =>
-            String(a.created_at).localeCompare(String(b.created_at)) ||
-            String(a.id).localeCompare(String(b.id))
-        ) as unknown as T[];
-    }
-    if (/SELECT date, category, ROUND\(CAST\(SUM\(amount\) AS NUMERIC\), 2\) as total|SELECT date, category, SUM\(amount\) as total/i.test(q)) {
-      const [start, end] = params as [string, string];
-      const map = new Map<string, { date: string; category: string; total: number }>();
-      for (const t of this.store.transactions) {
-        const d = String(t.date);
-        const cat = String(t.category);
-        if (t.is_excluded === 0 && d >= start && d <= end) {
-          const key = `${d}:${cat}`;
-          const cur = map.get(key) ?? { date: d, category: cat, total: 0 };
-          cur.total = Math.round((cur.total + Number(t.amount)) * 100) / 100;
-          map.set(key, cur);
-        }
-      }
-      return Array.from(map.values()).sort((a, b) => a.date.localeCompare(b.date)) as unknown as T[];
     }
     return [];
   }
@@ -983,6 +737,51 @@ export function ensureDatabaseReady(onReady?: () => Promise<void>): Promise<void
   return schemaInitPromise;
 }
 
+/**
+ * When the very first user creates an account on an upgraded database,
+ * automatically assign any pre-existing ('legacy') cards, transactions,
+ * notes, settings, and push subscriptions to them so nothing is lost.
+ */
+export async function claimLegacyDataForFirstUser(userId: string): Promise<void> {
+  await db.run("UPDATE accounts SET user_id = ? WHERE user_id = 'legacy'", [userId]);
+  await db.run("UPDATE transactions SET user_id = ? WHERE user_id = 'legacy'", [userId]);
+  await db.run("UPDATE sync_logs SET user_id = ? WHERE user_id = 'legacy'", [userId]);
+  await db.run("UPDATE push_subscriptions SET user_id = ? WHERE user_id = 'legacy'", [userId]);
+
+  const legacyNotes = await db.all<{ date: string; note: string; updated_at: string }>(
+    'SELECT date, note, updated_at FROM daily_notes'
+  );
+  for (const n of legacyNotes) {
+    await db.run(
+      `INSERT INTO user_daily_notes (user_id, date, note, updated_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT (user_id, date) DO NOTHING`,
+      [userId, n.date, n.note, n.updated_at]
+    );
+  }
+
+  const legacySettings = await db.all<{ key: string; value: string }>(
+    'SELECT key, value FROM settings'
+  );
+  const allowedKeys = new Set([
+    'monthly_budget',
+    'daily_target_override',
+    'sync_mode',
+    'sunset_sync_time',
+    'captain_persona',
+  ]);
+  for (const s of legacySettings) {
+    if (allowedKeys.has(s.key)) {
+      await db.run(
+        `INSERT INTO user_settings (user_id, key, value)
+         VALUES (?, ?, ?)
+         ON CONFLICT (user_id, key) DO NOTHING`,
+        [userId, s.key, s.value]
+      );
+    }
+  }
+}
+
 export interface AppSettings {
   monthlyBudget: number;
   dailyTargetOverride: number | null;
@@ -991,8 +790,11 @@ export interface AppSettings {
   captainPersona: 'auto' | 'alph' | 'brittany' | 'charlie';
 }
 
-export async function getSettings(): Promise<AppSettings> {
-  const rows = await db.all<{ key: string; value: string }>('SELECT key, value FROM settings');
+export async function getSettings(userId = 'legacy'): Promise<AppSettings> {
+  const rows = await db.all<{ key: string; value: string }>(
+    'SELECT key, value FROM user_settings WHERE user_id = ?',
+    [userId]
+  );
   const map = new Map(rows.map((r) => [r.key, r.value]));
   const monthlyBudget = Number(map.get('monthly_budget') ?? '2100') || 2100;
   const rawOverride = map.get('daily_target_override') ?? '';
@@ -1019,21 +821,26 @@ export async function getSettings(): Promise<AppSettings> {
   };
 }
 
-export async function updateSettings(patch: Partial<AppSettings>): Promise<AppSettings> {
+export async function updateSettings(
+  userId: string,
+  patch: Partial<AppSettings>
+): Promise<AppSettings> {
   const upsertSql =
-    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value';
+    'INSERT INTO user_settings (user_id, key, value) VALUES (?, ?, ?) ON CONFLICT (user_id, key) DO UPDATE SET value = EXCLUDED.value';
   if (
     patch.monthlyBudget !== undefined &&
     Number.isFinite(patch.monthlyBudget) &&
     patch.monthlyBudget > 0
   ) {
     await db.run(upsertSql, [
+      userId,
       'monthly_budget',
       String(Math.round(patch.monthlyBudget * 100) / 100),
     ]);
   }
   if (patch.dailyTargetOverride !== undefined) {
     await db.run(upsertSql, [
+      userId,
       'daily_target_override',
       patch.dailyTargetOverride && patch.dailyTargetOverride > 0
         ? String(Math.round(patch.dailyTargetOverride * 100) / 100)
@@ -1041,18 +848,19 @@ export async function updateSettings(patch: Partial<AppSettings>): Promise<AppSe
     ]);
   }
   if (patch.syncMode !== undefined) {
-    await db.run(upsertSql, ['sync_mode', patch.syncMode]);
+    await db.run(upsertSql, [userId, 'sync_mode', patch.syncMode]);
   }
   if (patch.sunsetSyncTime !== undefined && /^\d{2}:\d{2}$/.test(patch.sunsetSyncTime)) {
-    await db.run(upsertSql, ['sunset_sync_time', patch.sunsetSyncTime]);
+    await db.run(upsertSql, [userId, 'sunset_sync_time', patch.sunsetSyncTime]);
   }
   if (patch.captainPersona !== undefined) {
-    await db.run(upsertSql, ['captain_persona', patch.captainPersona]);
+    await db.run(upsertSql, [userId, 'captain_persona', patch.captainPersona]);
   }
-  return getSettings();
+  return getSettings(userId);
 }
 
 export async function logSync(
+  userId: string,
   source: string,
   status: 'success' | 'error',
   addedCount: number,
@@ -1060,8 +868,8 @@ export async function logSync(
   message: string
 ): Promise<void> {
   await db.run(
-    `INSERT INTO sync_logs (source, status, added_count, skipped_count, message, created_at)
-     VALUES (?, ?, ?, ?, ?, ?)`,
-    [source, status, addedCount, skippedCount, message, new Date().toISOString()]
+    `INSERT INTO sync_logs (user_id, source, status, added_count, skipped_count, message, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [userId, source, status, addedCount, skippedCount, message, new Date().toISOString()]
   );
 }

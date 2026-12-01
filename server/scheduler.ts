@@ -7,28 +7,24 @@ import { sendSunsetSpendingNotification } from './pushService.ts';
 let currentTask: ScheduledTask | null = null;
 let currentScheduleDescription = process.env.VERCEL
   ? 'Vercel Daily Sunset Sync & Push'
-  : 'Manual only';
+  : 'Daily Sunset Sync & Push at 21:00';
 let lastRunAt: string | null = null;
 
-export async function rescheduleAutoSync(): Promise<{
+export async function rescheduleAutoSync(userId?: string): Promise<{
   mode: string;
   description: string;
   sunsetSyncTime: string;
   lastRunAt: string | null;
 }> {
+  const settings = await getSettings(userId);
+
+  if (process.env.VERCEL) {
+    return getSchedulerStatus(userId);
+  }
+
   if (currentTask) {
     currentTask.stop();
     currentTask = null;
-  }
-
-  const settings = await getSettings();
-
-  if (process.env.VERCEL) {
-    currentScheduleDescription =
-      settings.syncMode === 'manual'
-        ? 'Manual sync only'
-        : `Daily Sunset Sync & Push Alert`;
-    return getSchedulerStatus();
   }
 
   if (settings.syncMode === 'hourly') {
@@ -52,14 +48,20 @@ export async function rescheduleAutoSync(): Promise<{
     currentScheduleDescription = 'Manual sync only';
   }
 
-  return getSchedulerStatus();
+  return getSchedulerStatus(userId);
 }
 
-export async function getSchedulerStatus() {
-  const settings = await getSettings();
+export async function getSchedulerStatus(userId?: string) {
+  const settings = await getSettings(userId);
+  const desc =
+    settings.syncMode === 'manual'
+      ? 'Manual sync only'
+      : process.env.VERCEL
+        ? 'Daily Sunset Sync & Push Alert'
+        : currentScheduleDescription;
   return {
     mode: settings.syncMode,
-    description: currentScheduleDescription,
+    description: desc,
     sunsetSyncTime: settings.sunsetSyncTime,
     lastRunAt,
   };

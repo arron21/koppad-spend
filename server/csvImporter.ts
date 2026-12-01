@@ -211,6 +211,7 @@ function extractAmount(
 }
 
 export async function previewCsv(
+  userId: string,
   csvText: string,
   accountLabel: string,
   overrideMapping?: Partial<CsvColumnMapping>
@@ -234,7 +235,7 @@ export async function previewCsv(
   let duplicateCount = 0;
   const sampleRows: CsvPreviewRow[] = [];
 
-  const sourceKey = `csv:${accountLabel.trim().toLowerCase() || 'uploaded-card'}`;
+  const sourceKey = `${userId}:csv:${accountLabel.trim().toLowerCase() || 'uploaded-card'}`;
 
   for (const rec of records) {
     const date = normalizeDate(rec[mapping.dateCol] ?? '');
@@ -245,7 +246,10 @@ export async function previewCsv(
     validRows++;
     const roundedAmount = Math.round(amount * 100) / 100;
     const hash = makeDedupeHash(sourceKey, date, roundedAmount, rawDescription);
-    const existingRow = await db.get('SELECT 1 FROM transactions WHERE dedupe_hash = ?', [hash]);
+    const existingRow = await db.get(
+      'SELECT 1 FROM transactions WHERE user_id = ? AND dedupe_hash = ?',
+      [userId, hash]
+    );
     const isDuplicate = Boolean(existingRow) || seenInBatch.has(hash);
     seenInBatch.add(hash);
 
@@ -290,6 +294,7 @@ export interface CsvImportOptions {
 }
 
 export async function importCsv(
+  userId: string,
   csvText: string,
   options: CsvImportOptions
 ): Promise<{
@@ -314,33 +319,37 @@ export async function importCsv(
   const now = new Date().toISOString();
 
   const accountRow = await db.get<{ id: string }>(
-    "SELECT id FROM accounts WHERE name = ? AND source = 'csv'",
-    [label]
+    "SELECT id FROM accounts WHERE user_id = ? AND name = ? AND source = 'csv'",
+    [userId, label]
   );
 
   let accountId: string;
   if (accountRow) {
     accountId = accountRow.id;
-    await db.run('UPDATE accounts SET last_synced_at = ? WHERE id = ?', [now, accountId]);
+    await db.run('UPDATE accounts SET last_synced_at = ? WHERE id = ? AND user_id = ?', [
+      now,
+      accountId,
+      userId,
+    ]);
   } else {
     accountId = `csv_${crypto.randomUUID().slice(0, 10)}`;
     await db.run(
-      `INSERT INTO accounts (id, name, institution, mask, type, source, last_synced_at, created_at)
-       VALUES (?, ?, ?, ?, ?, 'csv', ?, ?)`,
-      [accountId, label, 'CSV Statement', 'CSV', options.cardType, now, now]
+      `INSERT INTO accounts (id, user_id, name, institution, mask, type, source, last_synced_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'csv', ?, ?)`,
+      [accountId, userId, label, 'CSV Statement', 'CSV', options.cardType, now, now]
     );
   }
 
   const insertSql = `
     INSERT INTO transactions (
-      id, account_id, account_label, card_type, date, merchant, raw_description,
+      id, user_id, account_id, account_label, card_type, date, merchant, raw_description,
       amount, category, fruit_alias, source, external_id, dedupe_hash,
       is_excluded, exclude_reason, notes, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'csv', NULL, ?, ?, ?, '', ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'csv', NULL, ?, ?, ?, '', ?)
     ON CONFLICT (dedupe_hash) DO NOTHING
   `;
 
-  const sourceKey = `csv:${label.toLowerCase()}`;
+  const sourceKey = `${userId}:csv:${label.toLowerCase()}`;
   let addedCount = 0;
   let skippedDuplicates = 0;
   let excludedCount = 0;
@@ -359,6 +368,7 @@ export async function importCsv(
 
     const res = await db.run(insertSql, [
       `tx_${crypto.randomUUID().slice(0, 12)}`,
+      userId,
       accountId,
       label,
       options.cardType,
@@ -384,6 +394,7 @@ export async function importCsv(
   }
 
   await logSync(
+    userId,
     'csv',
     'success',
     addedCount,
